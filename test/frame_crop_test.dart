@@ -122,6 +122,9 @@ void main() {
         height: 2,
         format: InputAnalysisImageFormat.bgra8888,
         uprightDegrees: 90,
+        sourceRect: const Rectangle(0, 0, 4, 2),
+        frameWidth: 4,
+        frameHeight: 2,
       );
       final img = frame.toImage();
       expect(img.width, 2);
@@ -140,6 +143,9 @@ void main() {
         height: 4,
         format: InputAnalysisImageFormat.nv21,
         uprightDegrees: 270,
+        sourceRect: const Rectangle(2, 0, 8, 4),
+        frameWidth: 12,
+        frameHeight: 4,
       );
       final input = frame.toInputImage();
       expect(input.metadata!.bytesPerRow, 8);

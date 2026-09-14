@@ -13,7 +13,8 @@ import 'scan_geometry.dart';
 /// [bytes] hold [width] × [height] pixels in [format] with no row padding:
 /// NV21 is the Y plane followed by the interleaved VU plane; BGRA8888 is four
 /// bytes per pixel. [uprightDegrees] is the clockwise rotation that makes
-/// the pixels upright.
+/// the pixels upright. [sourceRect] is where the cut-out sits in the raw
+/// [frameWidth] × [frameHeight] frame it was taken from.
 class CroppedFrame {
   const CroppedFrame({
     required this.bytes,
@@ -21,6 +22,9 @@ class CroppedFrame {
     required this.height,
     required this.format,
     required this.uprightDegrees,
+    required this.sourceRect,
+    required this.frameWidth,
+    required this.frameHeight,
   }) : assert(
          format == InputAnalysisImageFormat.nv21 ||
              format == InputAnalysisImageFormat.bgra8888,
@@ -31,6 +35,13 @@ class CroppedFrame {
   final int height;
   final InputAnalysisImageFormat format;
   final int uprightDegrees;
+  final Rectangle<int> sourceRect;
+  final int frameWidth;
+  final int frameHeight;
+
+  /// Where this cut-out sits in the upright frame.
+  Rectangle<int> get uprightRectInFrame =>
+      uprightRect(sourceRect, frameWidth, frameHeight, uprightDegrees);
 
   bool get _isBgra => format == InputAnalysisImageFormat.bgra8888;
 
@@ -142,11 +153,18 @@ imglib.Image nv21ToImage(Uint8List bytes, int width, int height) {
   return image;
 }
 
-/// Decodes a packed BGRA8888 buffer to RGB.
-imglib.Image bgra8888ToImage(Uint8List bytes, int width, int height) {
+/// Decodes a BGRA8888 buffer to RGB. Rows are [bytesPerRow] apart, which
+/// defaults to a packed buffer.
+imglib.Image bgra8888ToImage(
+  Uint8List bytes,
+  int width,
+  int height, {
+  int? bytesPerRow,
+}) {
+  final stride = bytesPerRow ?? width * 4;
   final image = imglib.Image(width: width, height: height);
   for (var y = 0; y < height; y++) {
-    final row = y * width * 4;
+    final row = y * stride;
     for (var x = 0; x < width; x++) {
       final i = row + x * 4;
       image.setPixelRgb(x, y, bytes[i + 2], bytes[i + 1], bytes[i]);
@@ -190,6 +208,9 @@ extension ScanAreaCrop on AnalysisImage {
         height: rect.height,
         format: InputAnalysisImageFormat.nv21,
         uprightDegrees: degrees,
+        sourceRect: rect,
+        frameWidth: width,
+        frameHeight: height,
       ),
       bgra8888: (i) => CroppedFrame(
         bytes: cropBgra8888(i.bytes, i.planes.first.bytesPerRow, rect),
@@ -197,7 +218,65 @@ extension ScanAreaCrop on AnalysisImage {
         height: rect.height,
         format: InputAnalysisImageFormat.bgra8888,
         uprightDegrees: degrees,
+        sourceRect: rect,
+        frameWidth: width,
+        frameHeight: height,
       ),
     );
+  }
+
+  /// Copies the whole frame out as a [RawFrame] that can be sent to another
+  /// isolate, or returns `null` for formats the scanner does not handle.
+  RawFrame? snapshot() => when<RawFrame?>(
+    nv21: (i) => RawFrame(
+      bytes: i.bytes,
+      width: width,
+      height: height,
+      format: InputAnalysisImageFormat.nv21,
+      bytesPerRow: width,
+      uprightDegrees: uprightDegrees,
+    ),
+    bgra8888: (i) => RawFrame(
+      bytes: i.bytes,
+      width: width,
+      height: height,
+      format: InputAnalysisImageFormat.bgra8888,
+      bytesPerRow: i.planes.first.bytesPerRow,
+      uprightDegrees: uprightDegrees,
+    ),
+  );
+}
+
+/// A whole analysis frame, as delivered by the camera, with what is needed
+/// to decode it upright.
+///
+/// Unlike [CroppedFrame] the buffer is not repacked: BGRA rows are
+/// [bytesPerRow] apart, which on iOS includes padding. Holds only plain
+/// data, so it can be handed to `compute`.
+class RawFrame {
+  const RawFrame({
+    required this.bytes,
+    required this.width,
+    required this.height,
+    required this.format,
+    required this.bytesPerRow,
+    required this.uprightDegrees,
+  });
+
+  final Uint8List bytes;
+  final int width;
+  final int height;
+  final InputAnalysisImageFormat format;
+  final int bytesPerRow;
+  final int uprightDegrees;
+
+  /// Decodes the frame to RGB and rotates it upright.
+  imglib.Image toUprightImage() {
+    final decoded = format == InputAnalysisImageFormat.bgra8888
+        ? bgra8888ToImage(bytes, width, height, bytesPerRow: bytesPerRow)
+        : nv21ToImage(bytes, width, height);
+    return uprightDegrees == 0
+        ? decoded
+        : imglib.copyRotate(decoded, angle: uprightDegrees);
   }
 }

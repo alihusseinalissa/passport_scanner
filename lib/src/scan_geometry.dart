@@ -122,3 +122,59 @@ Rectangle<int> scanAreaInFrame({
   final bottom = even(visible.top + y1).clamp(top, maxBottom);
   return Rectangle<int>(left, top, right - left, bottom - top);
 }
+
+/// Where [raw], a rectangle in a [frameWidth] × [frameHeight] frame, lands
+/// once the frame is rotated clockwise by [uprightDegrees].
+///
+/// The forward counterpart of the inverse mapping inside [scanAreaInFrame]:
+/// feeding that function's result through here gives the scan area in the
+/// upright image.
+Rectangle<int> uprightRect(
+  Rectangle<int> raw,
+  int frameWidth,
+  int frameHeight,
+  int uprightDegrees,
+) => switch (uprightDegrees) {
+  0 => raw,
+  90 => Rectangle<int>(
+    frameHeight - raw.bottom,
+    raw.left,
+    raw.height,
+    raw.width,
+  ),
+  180 => Rectangle<int>(
+    frameWidth - raw.right,
+    frameHeight - raw.bottom,
+    raw.width,
+    raw.height,
+  ),
+  270 => Rectangle<int>(raw.top, frameWidth - raw.right, raw.height, raw.width),
+  _ => throw ArgumentError.value(
+    uprightDegrees,
+    'uprightDegrees',
+    'must be 0, 90, 180 or 270',
+  ),
+};
+
+/// Where the continuous point ([x], [y]) of a [frameWidth] × [frameHeight]
+/// frame lands once the frame is rotated clockwise by [uprightDegrees].
+///
+/// Point version of [uprightRect], for coordinates reported against the raw
+/// buffer (a corner at `(0, 0)` maps to a corner of the upright image).
+Offset uprightPoint(
+  double x,
+  double y,
+  int frameWidth,
+  int frameHeight,
+  int uprightDegrees,
+) => switch (uprightDegrees) {
+  0 => Offset(x, y),
+  90 => Offset(frameHeight - y, x),
+  180 => Offset(frameWidth - x, frameHeight - y),
+  270 => Offset(y, frameWidth - x),
+  _ => throw ArgumentError.value(
+    uprightDegrees,
+    'uprightDegrees',
+    'must be 0, 90, 180 or 270',
+  ),
+};

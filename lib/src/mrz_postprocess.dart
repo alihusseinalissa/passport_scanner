@@ -45,16 +45,23 @@ bool isMrzShaped(String line) {
 /// recognized lines, instead of assuming the MRZ is the last block ML Kit
 /// returns. Returns the last two matching lines (the MRZ sits at the bottom
 /// of the page), or an empty list when fewer than two candidates are found.
-List<String> extractMrzLines(RecognizedText text) {
+List<String> extractMrzLines(RecognizedText text) =>
+    extractMrzTextLines(text).map(mrzText).toList();
+
+/// The [TextLine]s [extractMrzLines] selects, with their geometry, so the
+/// MRZ can be located in the image as well as read.
+List<TextLine> extractMrzTextLines(RecognizedText text) {
   final candidates = text.blocks
       .expand((b) => b.lines)
-      .map((l) => l.text.toUpperCase().replaceAll(' ', ''))
-      .where(isMrzShaped)
+      .where((l) => isMrzShaped(mrzText(l)))
       .toList();
   return candidates.length < 2
       ? const []
       : candidates.sublist(candidates.length - 2);
 }
+
+/// [line]'s text as the MRZ pipeline sees it: uppercased, spaces removed.
+String mrzText(TextLine line) => line.text.toUpperCase().replaceAll(' ', '');
 
 /// Stage 2 — cleanup.
 ///

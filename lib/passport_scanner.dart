@@ -1,14 +1,15 @@
 import 'dart:io';
 
 import 'package:camerawesome/camerawesome_plugin.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:mrz_parser/mrz_parser.dart';
 import 'package:path_provider/path_provider.dart';
 import 'src/frame_crop.dart';
 import 'src/mrz_postprocess.dart';
+import 'src/passport_capture.dart';
 import 'src/scan_geometry.dart';
-import 'package:image/image.dart' as imglib;
 
 export 'src/image_scan.dart';
 
@@ -21,7 +22,7 @@ const _callbackThrottle = Duration(seconds: 2);
 /// Frames are cropped to the outlined scan area and run through ML Kit text
 /// recognition. Once [precision] consecutive frames yield the same
 /// check-digit-validated MRZ, [onScanned] fires with the parsed result and a
-/// JPEG of the scanned area, and scanning stops.
+/// JPEG of the passport page, and scanning stops.
 ///
 /// ```dart
 /// PassportScannerWidget(
@@ -34,8 +35,12 @@ const _callbackThrottle = Duration(seconds: 2);
 class PassportScannerWidget extends StatefulWidget {
   /// Called once, when the MRZ has been read and confirmed.
   ///
-  /// [imagePath] points to a JPEG of the scanned area in the temporary
-  /// directory, or is `null` if the image could not be saved.
+  /// [imagePath] points to a JPEG in the temporary directory, or is `null`
+  /// if the image could not be saved. The JPEG holds the passport page
+  /// alone: its edges are located in the frame around the MRZ that was just
+  /// read and the page is warped upright to the ID-3 aspect ratio, so
+  /// nothing outside the document is included. If the page's edges cannot be
+  /// found, the image is the scan area as framed, rotated upright.
   final Function(MRZResult result, String? imagePath) onScanned;
 
   /// Called when MRZ-shaped lines were found but did not validate, even after
@@ -196,7 +201,8 @@ class _PassportScannerWidgetState extends State<PassportScannerWidget> {
         frame.toInputImage(),
       );
 
-      final lines = extractMrzLines(recognizedText).map(cleanup).toList();
+      final textLines = extractMrzTextLines(recognizedText);
+      final lines = textLines.map(mrzText).map(cleanup).toList();
 
       if (lines.isEmpty) {
         _reportNoMrz();
@@ -222,7 +228,16 @@ class _PassportScannerWidgetState extends State<PassportScannerWidget> {
       debugPrint("MRZ SCANNED SUCCESSFULLY");
       _hasScannedSuccessfully = true;
 
-      savedImagePath = await saveImageAndGetPath(frame);
+      final raw = img.snapshot();
+      savedImagePath = raw == null
+          ? null
+          : await saveImageAndGetPath(
+              PageCaptureRequest(
+                frame: raw,
+                scanArea: frame.uprightRectInFrame,
+                mrz: locateMrzInFrame(textLines, frame),
+              ),
+            );
       if (!mounted) return;
       widget.onScanned(result, savedImagePath);
     } finally {
@@ -233,14 +248,15 @@ class _PassportScannerWidgetState extends State<PassportScannerWidget> {
     }
   }
 
-  /// Writes [frame] — the scan area, rotated upright — as a JPEG in the
-  /// temporary directory and returns its path, or `null` if that failed.
-  Future<String?> saveImageAndGetPath(CroppedFrame frame) async {
+  /// Renders the passport page from [request] on a worker isolate (see
+  /// [renderCapture]), writes it as a JPEG in the temporary directory and
+  /// returns its path, or `null` if that failed.
+  Future<String?> saveImageAndGetPath(PageCaptureRequest request) async {
     try {
+      final jpegBytes = await compute(renderCapture, request);
       final directory = await getTemporaryDirectory();
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final filePath = '${directory.path}/passport_scan_$timestamp.jpg';
-      final jpegBytes = imglib.encodeJpg(frame.toImage(), quality: 92);
       await File(filePath).writeAsBytes(jpegBytes);
       return filePath;
     } catch (e) {

@@ -90,7 +90,7 @@ Scaffold(
 
 | Parameter         | Type                                       | Default  | Description |
 |-------------------|--------------------------------------------|----------|-------------|
-| `onScanned`       | `void Function(MRZResult, String? imagePath)` | required | Called once when the same MRZ has been read `precision` times. `imagePath` is a JPEG of the passport page, as framed by the scan area and rotated upright, in the temporary directory. |
+| `onScanned`       | `void Function(MRZResult, String? imagePath)` | required | Called once when the same MRZ has been read `precision` times. `imagePath` is a JPEG of the passport page alone — its edges detected around the MRZ and warped upright to the ID-3 aspect ratio — in the temporary directory. Falls back to the scan area as framed when the edges cannot be found. |
 | `onParsingFailed` | `void Function(List<String> lines)?`       | `null`   | Called when MRZ-shaped lines were found but failed check-digit validation, with the lines as fed to the parser. Throttled to once every 2 seconds. |
 | `onNoMrzFound`    | `void Function()?`                         | `null`   | Called when an analyzed frame contains no MRZ-shaped lines. Throttled to once every 2 seconds. |
 | `precision`       | `int`                                      | `2`      | Number of identical, validated reads required before `onScanned` fires. Must be at least 1; `1` accepts the first validated read. |
@@ -124,7 +124,8 @@ final scan = await scanPassportFromGallery();
 if (scan.isSuccess) {
   final MRZResult result = scan.result!;
   print('Scanned: ${result.documentNumber}, ${result.givenNames} ${result.surnames}');
-  print('From image: ${scan.imagePath}');
+  print('Passport page: ${scan.imagePath}'); // the page alone, cut out of the photo
+  print('Original photo: ${scan.sourcePath}');
 } else {
   switch (scan.failure!) {
     case PassportScanFailure.cancelled:      // the picker was dismissed
@@ -135,8 +136,11 @@ if (scan.isSuccess) {
 }
 ```
 
-Every returned result is check-digit validated, exactly like a camera scan. The
-image is read as stored first, then retried at 90°, 270° and 180°, so a photo
+Every returned result is check-digit validated, exactly like a camera scan. On
+success `imagePath` is a JPEG of the passport page alone, cut out of the photo
+around the MRZ and warped upright, just like a camera capture; `sourcePath` is
+the photo as picked. If the page's edges cannot be found, `imagePath` is the
+source photo. The image is read as stored first, then retried at 90°, 270° and 180°, so a photo
 that was taken sideways or upside down still scans; pass `tryRotations: false`
 to skip those retries. On failure, `scan.mrzLines` holds the lines as they were
 fed to the parser, which is useful for diagnostics.

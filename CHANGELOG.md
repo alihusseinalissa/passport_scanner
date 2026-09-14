@@ -1,3 +1,22 @@
+## 1.1.0
+
+* The image handed to `onScanned` is now the passport page alone. Once the
+  MRZ is confirmed, the page's edges are located in the frame around it —
+  predicted from the ICAO 9303 page layout, then snapped to the edges actually
+  visible — and the page is warped upright to the ID-3 aspect ratio (125 × 88).
+  The JPEG no longer contains the desk, hands or the facing page that the
+  scan-area rectangle let in, and a passport held at a slight angle comes out
+  square. Detection runs on the whole frame, so a page that overhangs the
+  outline is still captured whole. If the edges cannot be found (for example a
+  page on a background of the same brightness), the scan area is cropped as
+  before.
+* Still-image scans get the same treatment: on success, `PassportScan.imagePath`
+  now points to a JPEG of the passport page cut out of the photo, and the new
+  `sourcePath` keeps the photo as given. When the page cannot be found,
+  `imagePath` is the source photo, as before.
+* The JPEG is now rendered on a worker isolate, so the UI no longer stalls
+  while the capture is encoded.
+
 ## 1.0.0
 
 * Added still-image scanning: `scanPassportFromGallery()` opens the system photo

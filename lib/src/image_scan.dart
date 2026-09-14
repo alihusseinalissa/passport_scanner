@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' show Point;
 
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -8,6 +9,7 @@ import 'package:mrz_parser/mrz_parser.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'mrz_postprocess.dart';
+import 'passport_capture.dart';
 
 /// Why a still-image scan produced no result.
 enum PassportScanFailure {
@@ -34,6 +36,7 @@ class PassportScan {
   const PassportScan._({
     this.result,
     this.imagePath,
+    this.sourcePath,
     this.mrzLines = const [],
     this.failure,
   });
@@ -41,11 +44,19 @@ class PassportScan {
   /// The verified MRZ, or `null` when the scan failed.
   final MRZResult? result;
 
-  /// The image that was scanned. `null` only when the picker was cancelled.
+  /// The image to keep. `null` only when the picker was cancelled.
   ///
-  /// For a gallery scan this is image_picker's copy of the chosen photo, which
-  /// lives in the app's cache directory.
+  /// On success this is a JPEG of the passport page alone, in the temporary
+  /// directory: the page's edges are located around the MRZ and it is warped
+  /// upright to the ID-3 aspect ratio, so nothing outside the document is
+  /// included. If the edges cannot be found, or on failure, it is
+  /// [sourcePath].
   final String? imagePath;
+
+  /// The image that was scanned, as given. For a gallery scan this is
+  /// image_picker's copy of the chosen photo, in the app's cache directory.
+  /// `null` only when the picker was cancelled.
+  final String? sourcePath;
 
   /// The MRZ-shaped lines as fed to the parser, best attempt first.
   ///
@@ -120,13 +131,14 @@ class PassportImageScanner {
     if (!await File(path).exists()) {
       return PassportScan._(
         imagePath: path,
+        sourcePath: path,
         failure: PassportScanFailure.unreadableImage,
       );
     }
 
     try {
-      final direct = await _recognize(path);
-      if (direct.result != null) return _success(direct, path);
+      final direct = await _recognize(path, angle: 0);
+      if (direct.result != null) return await _success(direct, path);
 
       var lines = direct.lines;
       if (tryRotations) {
@@ -134,13 +146,14 @@ class PassportImageScanner {
         for (final angle in _fallbackAngles) {
           final attempt = await _recognizeRotated(bytes, angle);
           if (attempt == null) continue;
-          if (attempt.result != null) return _success(attempt, path);
+          if (attempt.result != null) return await _success(attempt, path);
           if (lines.isEmpty) lines = attempt.lines;
         }
       }
 
       return PassportScan._(
         imagePath: path,
+        sourcePath: path,
         mrzLines: lines,
         failure: lines.isEmpty
             ? PassportScanFailure.noMrzFound
@@ -150,6 +163,7 @@ class PassportImageScanner {
       debugPrint('Failed to scan $path: $e');
       return PassportScan._(
         imagePath: path,
+        sourcePath: path,
         failure: PassportScanFailure.unreadableImage,
       );
     }
@@ -158,22 +172,61 @@ class PassportImageScanner {
   /// Releases the underlying ML Kit recognizer.
   Future<void> dispose() => _textRecognizer.close();
 
-  PassportScan _success(_Attempt attempt, String path) => PassportScan._(
-    result: attempt.result,
-    imagePath: path,
-    mrzLines: attempt.lines,
-  );
+  Future<PassportScan> _success(_Attempt attempt, String path) async =>
+      PassportScan._(
+        result: attempt.result,
+        imagePath: await _cropPage(attempt, path) ?? path,
+        sourcePath: path,
+        mrzLines: attempt.lines,
+      );
 
-  /// Runs the full pipeline over the image file at [path].
-  Future<_Attempt> _recognize(String path) async {
+  /// Cuts the passport page out of the image at [path] around the MRZ read in
+  /// [attempt] and writes it to the temporary directory, returning its path;
+  /// `null` when the page could not be found or saved. Never throws: a scan
+  /// that read the MRZ must not fail over its picture.
+  Future<String?> _cropPage(_Attempt attempt, String path) async {
+    try {
+      final bytes = await File(path).readAsBytes();
+      final jpeg = await compute(
+        renderStillPage,
+        StillPageRequest(
+          bytes: bytes,
+          angle: attempt.angle,
+          lines: [
+            for (final line in attempt.textLines)
+              [
+                for (final c in line.cornerPoints)
+                  Point(c.x.toDouble(), c.y.toDouble()),
+              ],
+          ],
+        ),
+      );
+      if (jpeg == null) return null;
+      final directory = await getTemporaryDirectory();
+      final file = File(
+        '${directory.path}/passport_page_'
+        '${DateTime.now().microsecondsSinceEpoch}.jpg',
+      );
+      await file.writeAsBytes(jpeg);
+      return file.path;
+    } catch (e) {
+      debugPrint('Could not crop the passport page from $path: $e');
+      return null;
+    }
+  }
+
+  /// Runs the full pipeline over the image file at [path], which ML Kit sees
+  /// rotated by [angle] on top of its EXIF orientation.
+  Future<_Attempt> _recognize(String path, {required int angle}) async {
     final recognized = await _textRecognizer.processImage(
       InputImage.fromFilePath(path),
     );
-    final lines = extractMrzLines(recognized).map(cleanup).toList();
-    if (lines.isEmpty) return const _Attempt(null, []);
+    final textLines = extractMrzTextLines(recognized);
+    final lines = textLines.map(mrzText).map(cleanup).toList();
+    if (lines.isEmpty) return _Attempt(null, const [], const [], angle);
 
     final mrz = normalizeTd3(restoreFillers(lines));
-    return _Attempt(parseWithArbitration(mrz), mrz);
+    return _Attempt(parseWithArbitration(mrz), mrz, textLines, angle);
   }
 
   /// Rotates [bytes] by [angle] into a temporary file and scans that.
@@ -191,7 +244,7 @@ class PassportImageScanner {
     );
     try {
       await file.writeAsBytes(rotated);
-      return await _recognize(file.path);
+      return await _recognize(file.path, angle: angle);
     } finally {
       try {
         await file.delete();
@@ -205,10 +258,17 @@ class PassportImageScanner {
 /// One pass of the pipeline over one orientation of an image.
 @immutable
 class _Attempt {
-  const _Attempt(this.result, this.lines);
+  const _Attempt(this.result, this.lines, this.textLines, this.angle);
 
   final MRZResult? result;
   final List<String> lines;
+
+  /// The ML Kit lines [lines] were read from, with their geometry.
+  final List<TextLine> textLines;
+
+  /// Clockwise rotation ML Kit saw the image at, on top of its EXIF
+  /// orientation.
+  final int angle;
 }
 
 /// Decodes [request]'s bytes, applies their EXIF orientation and rotates by the

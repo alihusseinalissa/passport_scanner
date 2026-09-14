@@ -1,5 +1,5 @@
-import 'dart:math' show Rectangle;
-import 'dart:ui' show Rect, Size;
+import 'dart:math' show Rectangle, max, min;
+import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:passport_scanner/src/scan_geometry.dart';
@@ -190,6 +190,63 @@ void main() {
       expect(fov.height, 960);
       expect(fov.left, 0);
       expect(fov.top, -120);
+    });
+  });
+
+  group('uprightRect / uprightPoint', () {
+    const frame = Rectangle<int>(0, 0, 640, 480);
+
+    test('carry the crop back to the scan area in the upright image', () {
+      for (final degrees in [0, 90, 180, 270]) {
+        final raw = scanAreaInFrame(
+          visible: frame,
+          uprightDegrees: degrees,
+          bounds: frame,
+        );
+        final up = uprightRect(raw, 640, 480, degrees);
+        final rotated = degrees == 90 || degrees == 270;
+        final expected = scanAreaFor(
+          rotated ? const Size(480, 640) : const Size(640, 480),
+        );
+        expect(up.left, closeTo(expected.left, 2), reason: '$degrees left');
+        expect(up.top, closeTo(expected.top, 2), reason: '$degrees top');
+        expect(up.width, closeTo(expected.width, 2), reason: '$degrees w');
+        expect(up.height, closeTo(expected.height, 2), reason: '$degrees h');
+      }
+    });
+
+    test('map the raw corners onto the upright corners', () {
+      // Raw top-left pixel corner (0,0) of a 640×480 frame.
+      expect(uprightPoint(0, 0, 640, 480, 0), const Offset(0, 0));
+      expect(uprightPoint(0, 0, 640, 480, 90), const Offset(480, 0));
+      expect(uprightPoint(0, 0, 640, 480, 180), const Offset(640, 480));
+      expect(uprightPoint(0, 0, 640, 480, 270), const Offset(0, 640));
+      // Raw bottom-left (0, 480) rotated 90° CW becomes the upright top-left.
+      expect(uprightPoint(0, 480, 640, 480, 90), const Offset(0, 0));
+    });
+
+    test('agree with each other on a rectangle\'s corners', () {
+      const raw = Rectangle<int>(100, 50, 200, 120);
+      for (final degrees in [0, 90, 180, 270]) {
+        final up = uprightRect(raw, 640, 480, degrees);
+        final corners = [
+          uprightPoint(100, 50, 640, 480, degrees),
+          uprightPoint(300, 50, 640, 480, degrees),
+          uprightPoint(300, 170, 640, 480, degrees),
+          uprightPoint(100, 170, 640, 480, degrees),
+        ];
+        final xs = corners.map((c) => c.dx);
+        final ys = corners.map((c) => c.dy);
+        expect(xs.reduce(min), up.left, reason: '$degrees');
+        expect(ys.reduce(min), up.top, reason: '$degrees');
+        expect(xs.reduce(max), up.right, reason: '$degrees');
+        expect(ys.reduce(max), up.bottom, reason: '$degrees');
+      }
+    });
+
+    test('reject other angles', () {
+      expect(() => uprightRect(frame, 640, 480, 45), throwsArgumentError);
+      expect(() => uprightPoint(0, 0, 640, 480, 45), throwsArgumentError);
     });
   });
 }
