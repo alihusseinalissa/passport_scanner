@@ -1,6 +1,6 @@
 import 'dart:math';
 import 'dart:typed_data';
-import 'dart:ui' show Rect;
+import 'dart:ui' show Rect, Size;
 
 import 'package:camerawesome/camerawesome_plugin.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,6 +37,26 @@ Uint8List toNv21(imglib.Image img) {
       final p = img.getPixel(x, y);
       final l = (p.r * 299 + p.g * 587 + p.b * 114) / 1000;
       out[y * w + x] = (16 + l * 219 / 255).round();
+    }
+  }
+  return out;
+}
+
+/// Row padding used for the synthetic iOS buffers, as CoreVideo aligns rows.
+const bgraPad = 32;
+
+/// Packed BGRA of an RGB image, with [pad] bytes of padding after each row.
+Uint8List toBgra(imglib.Image img, {int pad = 0}) {
+  final stride = img.width * 4 + pad;
+  final out = Uint8List(stride * img.height);
+  for (var y = 0; y < img.height; y++) {
+    for (var x = 0; x < img.width; x++) {
+      final p = img.getPixel(x, y);
+      final i = y * stride + x * 4;
+      out[i] = p.b.toInt();
+      out[i + 1] = p.g.toInt();
+      out[i + 2] = p.r.toInt();
+      out[i + 3] = 255;
     }
   }
   return out;
@@ -229,6 +249,72 @@ void main() {
       );
       final out = imglib.decodeJpg(jpeg)!;
       expect(out.width, cropUpright.width);
+    });
+  });
+
+  // iOS pins the capture connection to portrait, so the BGRA buffer arrives
+  // upright and is also what the preview shows. Rotating it, as the scanner
+  // once did on the strength of the device orientation iOS reports, left the
+  // capture a quarter turn out and cropped to the wrong part of the scene,
+  // even though the MRZ still read (the crop stays centred either way).
+  group('the iOS frame, end to end', () {
+    final img = Bgra8888Image(
+      width: upright.width,
+      height: upright.height,
+      planes: [
+        ImagePlane(
+          bytes: toBgra(upright, pad: bgraPad),
+          bytesPerRow: upright.width * 4 + bgraPad,
+          bytesPerPixel: 4,
+          height: upright.height,
+          width: upright.width,
+        ),
+      ],
+      format: InputAnalysisImageFormat.bgra8888,
+      // Whatever way the device is held, the buffer is portrait.
+      rotation: InputAnalysisImageRotation.rotation90deg,
+    );
+
+    test('is cropped to the scan area the overlay draws', () {
+      final frame = img.cropToScanArea()!;
+      final overlay = scanAreaFor(
+        Size(upright.width.toDouble(), upright.height.toDouble()),
+      );
+      expect(frame.uprightDegrees, 0);
+      expect(frame.width, closeTo(overlay.width, 2));
+      expect(frame.height, closeTo(overlay.height, 2));
+      expect(frame.sourceRect.left, closeTo(overlay.left, 2));
+      expect(frame.sourceRect.top, closeTo(overlay.top, 2));
+    });
+
+    test('yields the page alone, upright', () {
+      final frame = img.cropToScanArea()!;
+      final origin = frame.uprightRectInFrame;
+      // ML Kit on iOS builds its image from the bytes without an
+      // orientation, so it reports corners against the crop as handed over.
+      final lines = [
+        for (final line in scene.mrzLines())
+          lineAt([
+            for (final p in line) Point(p.x - origin.left, p.y - origin.top),
+          ]),
+      ];
+      final jpeg = renderCapture(
+        PageCaptureRequest(
+          frame: img.snapshot()!,
+          scanArea: origin,
+          mrz: locateMrzInFrame(lines, frame),
+        ),
+      );
+      final out = imglib.decodeJpg(jpeg)!;
+      expect(out.width / out.height, closeTo(passportAspectRatio, 0.02));
+      expect(out.width, closeTo(400, 6));
+      // The page alone: no table anywhere on the outermost ring.
+      expect(borderMean(out), greaterThan(200));
+      expect(borderMin(out), greaterThan(150));
+      // Upright, so the MRZ ink lies along a row near the bottom.
+      final mrzRow = ((88 - 5.5 - 1.25) / 88 * out.height).round();
+      expect(out.getPixel(out.width ~/ 2, mrzRow).r, lessThan(90));
+      expect(out.getPixel(out.width ~/ 4, mrzRow).r, lessThan(90));
     });
   });
 

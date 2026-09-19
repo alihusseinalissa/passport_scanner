@@ -206,10 +206,10 @@ void main() {
     });
 
     test(
-      'iOS BGRA adds 90° to the device orientation and reads the stride',
+      'iOS BGRA arrives upright, spans the preview and reads the stride',
       () {
-        const w = 64, h = 48, pad = 32;
-        final img = Bgra8888Image(
+        const w = 48, h = 64, pad = 32;
+        Bgra8888Image ios(InputAnalysisImageRotation rotation) => Bgra8888Image(
           width: w,
           height: h,
           planes: [
@@ -222,16 +222,32 @@ void main() {
             ),
           ],
           format: InputAnalysisImageFormat.bgra8888,
-          rotation: InputAnalysisImageRotation.rotation0deg, // portrait device
+          rotation: rotation,
         );
-        expect(img.uprightDegrees, 90);
+
+        // The buffer is pinned to portrait, so the device orientation iOS
+        // reports is not a rotation to apply.
+        for (final rotation in InputAnalysisImageRotation.values) {
+          expect(ios(rotation).uprightDegrees, 0);
+        }
+        // It is the preview buffer, so the preview shows all of it — not the
+        // 4:3 field of view a separate analysis stream would sit inside.
+        expect(
+          ios(InputAnalysisImageRotation.rotation0deg).previewedRect,
+          const Rectangle(0, 0, w, h),
+        );
+
+        final img = ios(InputAnalysisImageRotation.rotation0deg);
         final frame = img.cropToScanArea()!;
         final expected = scanAreaInFrame(
           visible: const Rectangle(0, 0, w, h),
-          uprightDegrees: 90,
+          uprightDegrees: 0,
           bounds: const Rectangle(0, 0, w, h),
         );
         expect(frame.width, expected.width);
+        expect(frame.height, expected.height);
+        // Landscape, like the scan area drawn on the portrait preview.
+        expect(frame.width, greaterThan(frame.height));
         expect(frame.bytesPerRow, expected.width * 4);
         // Pixel (0,0) of the crop is frame pixel (left, top): B = x, G = y.
         expect(frame.bytes[0], expected.left);

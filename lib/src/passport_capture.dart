@@ -221,9 +221,11 @@ int _exifDegrees(Uint8List bytes) {
 /// the crop, not the frame; but which way up depends on the platform. The
 /// Android plugin applies the rotation it is given, so corners come back in
 /// the upright crop. The iOS plugin builds its image from the bytes without
-/// an orientation, so corners come back in the raw, unrotated crop. Rather
-/// than trust that split forever, both readings are tried, the platform's
-/// expected one first, and the first that yields a horizontal MRZ block wins.
+/// an orientation, so corners come back in the raw, unrotated crop — which
+/// for an iOS frame is the upright crop anyway, since those buffers arrive
+/// upright (see `ScanAreaCrop.uprightDegrees`). Rather than trust that split
+/// forever, both readings are tried, the platform's expected one first, and
+/// the first that yields a horizontal MRZ block wins.
 MrzLocation? locateMrzInFrame(List<TextLine> lines, CroppedFrame frame) {
   if (lines.length != 2) return null;
   final rawFirst = frame.format == InputAnalysisImageFormat.bgra8888;

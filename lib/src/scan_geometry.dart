@@ -34,22 +34,27 @@ Rect scanAreaFor(Size size) {
 }
 
 /// Aspect ratio (width / height) of the field of view the preview shows, in
-/// sensor (landscape) orientation. The widget fixes the preview to 4:3, which
+/// sensor (landscape) orientation. The widget asks for a 4:3 preview, which
 /// is the native aspect of phone camera sensors, so the preview shows the
 /// sensor's full field of view.
 const previewAspectRatio = 4 / 3;
 
-/// Where a raw analysis frame of [frameWidth] × [frameHeight] sits inside
-/// the field of view the preview shows, in raw frame pixels.
+/// Where a raw analysis frame of [frameWidth] × [frameHeight], in sensor
+/// (landscape) orientation, sits inside the field of view the preview shows,
+/// in raw frame pixels.
 ///
-/// Android and iOS hand out analysis frames whose aspect ratio need not match
-/// the preview (CameraX picked a 1:1 stream on a Galaxy S20 FE for a 4:3
-/// preview). Every stream is a centred crop of the sensor's full field of
-/// view, so a frame with a wider aspect than [previewAspectRatio] spans the
-/// full preview width and is missing rows top and bottom; a narrower one
-/// spans the full height and is missing columns left and right. The
-/// returned rectangle therefore extends beyond the frame on one axis: its
-/// origin is at or below zero and its size is at least the frame's.
+/// For a camera that analyses a stream of its own — Android's, where CameraX
+/// picked a 1:1 analysis stream on a Galaxy S20 FE for a 4:3 preview. Every
+/// stream is a centred crop of the sensor's full field of view, so a frame
+/// with a wider aspect than [previewAspectRatio] spans the full preview width
+/// and is missing rows top and bottom; a narrower one spans the full height
+/// and is missing columns left and right. The returned rectangle therefore
+/// extends beyond the frame on one axis: its origin is at or below zero and
+/// its size is at least the frame's.
+///
+/// Not for a frame that *is* the preview buffer, as iOS's is: there the
+/// preview shows the frame itself, whatever its aspect ratio, and the field
+/// of view is the whole frame.
 ///
 /// CameraX's viewport `cropRect` is deliberately not used: camerawesome
 /// displays the whole preview buffer, so that crop does not describe what

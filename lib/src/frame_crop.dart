@@ -174,29 +174,48 @@ imglib.Image bgra8888ToImage(
 }
 
 extension ScanAreaCrop on AnalysisImage {
+  /// Whether this frame is the very buffer the preview displays.
+  ///
+  /// True on iOS: camerawesome hands one `AVCaptureVideoDataOutput` to both
+  /// the preview texture and the analysis stream, and BGRA8888 is the only
+  /// format that output produces.
+  bool get _isPreviewBuffer => format == InputAnalysisImageFormat.bgra8888;
+
   /// Clockwise rotation, in degrees, that makes this frame upright.
   ///
-  /// Android reports it directly. iOS reports the device orientation
-  /// instead, and its buffers arrive in sensor (landscape) orientation, so a
-  /// portrait device needs a further 90°.
+  /// Android hands out analysis frames in sensor orientation and reports the
+  /// rotation that makes them upright, so its value is used as given.
+  ///
+  /// iOS pins the capture connection to `AVCaptureVideoOrientationPortrait`,
+  /// so its buffers arrive upright already, whichever way the device is held
+  /// — and since the preview shows that same buffer unrotated, upright is
+  /// exactly how the user sees it. What iOS reports in `rotation` is the
+  /// device orientation, not a rotation the buffer needs, so it is ignored.
   int get uprightDegrees {
-    final base = switch (rotation) {
+    if (_isPreviewBuffer) return 0;
+    return switch (rotation) {
       InputAnalysisImageRotation.rotation0deg => 0,
       InputAnalysisImageRotation.rotation90deg => 90,
       InputAnalysisImageRotation.rotation180deg => 180,
       InputAnalysisImageRotation.rotation270deg => 270,
     };
-    return format == InputAnalysisImageFormat.bgra8888
-        ? (base + 90) % 360
-        : base;
   }
+
+  /// The part of this frame the preview shows, in raw frame pixels.
+  ///
+  /// When the frame is the preview buffer, that is all of it. Otherwise the
+  /// two streams are separate and the frame is placed in the preview's field
+  /// of view by [previewFieldOfView], which may reach outside the frame.
+  Rectangle<int> get previewedRect => _isPreviewBuffer
+      ? Rectangle<int>(0, 0, width, height)
+      : previewFieldOfView(width, height);
 
   /// Cuts the scan area (see [scanAreaFor]) out of this frame, or returns
   /// `null` for formats the scanner does not handle.
   CroppedFrame? cropToScanArea() {
     final degrees = uprightDegrees;
     final rect = scanAreaInFrame(
-      visible: previewFieldOfView(width, height),
+      visible: previewedRect,
       uprightDegrees: degrees,
       bounds: Rectangle<int>(0, 0, width, height),
     );
