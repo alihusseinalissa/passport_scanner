@@ -1,3 +1,17 @@
+## 1.1.1
+
+* Fixed the captured image on iOS, which came out a quarter turn round and
+  cropped to the wrong part of the scene. The scanner rotated iOS analysis
+  frames by 90°, but camerawesome pins the capture connection to portrait, so
+  those buffers arrive upright already — and what iOS reports alongside them is
+  the device orientation, not a rotation the buffer needs. The scan area was
+  also placed in a 4:3 field of view, which only Android needs: on iOS one
+  capture output feeds both the preview and the analysis stream, so the preview
+  shows the frame itself. Together the two mistakes cropped roughly the whole
+  frame instead of the outlined rectangle, so the JPEG kept the surroundings the
+  outline was there to exclude. The MRZ read correctly throughout — the crop
+  stayed centred either way — so only the saved image was affected.
+
 ## 1.1.0
 
 * The image handed to `onScanned` is now the passport page alone. Once the
