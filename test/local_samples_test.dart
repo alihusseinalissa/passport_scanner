@@ -19,7 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as imglib;
 import 'package:mrz_parser/mrz_parser.dart';
 import 'package:passport_scanner/src/mrz_line_image.dart';
-import 'package:passport_scanner/src/mrz_postprocess.dart';
+import 'package:passport_scanner/src/mrz_reader.dart';
 import 'package:passport_scanner/src/passport_edges.dart';
 
 Map<String, String>? _fields(MRZResult? r) => r == null
@@ -38,15 +38,8 @@ Map<String, String>? _fields(MRZResult? r) => r == null
       };
 
 /// The package's steps after recognition; `null` when the read is rejected.
-Map<String, String>? _pipeline(List<String> raw) {
-  final shaped = raw.map((l) => l.toUpperCase().replaceAll(' ', '')).toList();
-  if (shaped.length != 2 || !shaped.every(isMrzShaped)) return null;
-  return _fields(
-    parseWithArbitration(
-      normalizeTd3(restoreFillers(shaped.map(cleanup).toList())),
-    ),
-  );
-}
+Map<String, String>? _pipeline(List<String> raw) =>
+    _fields(parseRecognizedLines(raw)?.result);
 
 void main() {
   final folder = Platform.environment['PASSPORT_SAMPLES'];

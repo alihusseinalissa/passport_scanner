@@ -18,8 +18,16 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  integration_test:
+    sdk: flutter
+  image: ^4.9.2
+  path_provider: ^2.1.6
 
   flutter_lints: ^6.0.0
 
 flutter:
   uses-material-design: true
+
+  # A drawn specimen page for integration_test/tesseract_test.dart.
+  assets:
+    - integration_test/assets/specimen_passport.jpg

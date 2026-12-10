@@ -7,11 +7,14 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:mrz_parser/mrz_parser.dart';
 import 'package:path_provider/path_provider.dart';
 import 'src/frame_crop.dart';
+import 'src/mrz_line_image.dart';
 import 'src/mrz_postprocess.dart';
+import 'src/mrz_reader.dart';
 import 'src/passport_capture.dart';
 import 'src/scan_geometry.dart';
 
 export 'src/image_scan.dart';
+export 'src/mrz_reader.dart' show MrzEngine, MrzReadDiagnostics;
 
 /// Minimum interval between two consecutive [PassportScannerWidget.onNoMrzFound]
 /// or [PassportScannerWidget.onParsingFailed] calls.
@@ -20,7 +23,9 @@ const _callbackThrottle = Duration(seconds: 2);
 /// A full-screen camera view that reads a passport's machine-readable zone.
 ///
 /// Frames are cropped to the outlined scan area and run through ML Kit text
-/// recognition. Once [precision] consecutive frames yield the same
+/// recognition, which finds the two MRZ lines; unless [useTesseract] is off,
+/// the lines are then cut out and read by Tesseract with a model trained on
+/// the MRZ's OCR-B font. Once [precision] consecutive frames yield the same
 /// check-digit-validated MRZ, [onScanned] fires with the parsed result and a
 /// JPEG of the passport page, and scanning stops.
 ///
@@ -66,6 +71,22 @@ class PassportScannerWidget extends StatefulWidget {
   /// `false`.
   final bool showFlashButton;
 
+  /// Whether the MRZ lines ML Kit finds are read by Tesseract. Defaults to
+  /// `true`.
+  ///
+  /// ML Kit's recognizer is a general one and misreads the MRZ's filler `<`
+  /// as `K` often enough to return wrong names, an error no check digit can
+  /// catch. Tesseract, with a model trained on the MRZ font, reads the lines
+  /// instead; ML Kit's own reading is used only when Tesseract's has been
+  /// rejected on several frames in a row. With `false`, or where Tesseract
+  /// cannot be started, ML Kit's reading is used as it is.
+  final bool useTesseract;
+
+  /// Called for every frame in which ML Kit found MRZ-shaped lines, with what
+  /// each recognizer read and which reading was used. For comparing the two
+  /// on real documents; not needed for scanning.
+  final void Function(MrzReadDiagnostics diagnostics)? onReadDiagnostics;
+
   /// Creates a passport scanner. [onScanned] is required; [precision] must be
   /// at least 1.
   const PassportScannerWidget({
@@ -75,6 +96,8 @@ class PassportScannerWidget extends StatefulWidget {
     this.onNoMrzFound,
     this.precision = 2,
     this.showFlashButton = false,
+    this.useTesseract = true,
+    this.onReadDiagnostics,
   }) : assert(precision >= 1, 'precision must be at least 1');
 
   @override
@@ -90,6 +113,10 @@ class _PassportScannerWidgetState extends State<PassportScannerWidget> {
   bool _hasScannedSuccessfully = false;
   bool _disposed = false;
   late final _confirmation = ConfirmationCounter(widget.precision);
+  late final MrzLineReader? _lineReader = widget.useTesseract
+      ? TesseractLineReader()
+      : null;
+  final _arbiter = EngineArbiter();
   String? savedImagePath;
   DateTime? _lastNoMrz;
   DateTime? _lastParsingFailed;
@@ -124,6 +151,7 @@ class _PassportScannerWidgetState extends State<PassportScannerWidget> {
     // processImage call is in flight throws a platform exception. If a frame
     // is mid-flight, the finally block in _processImageMrz closes it instead.
     if (!_isProcessingFrame) _textRecognizer.close();
+    _lineReader?.dispose();
     super.dispose();
   }
 
@@ -135,7 +163,7 @@ class _PassportScannerWidgetState extends State<PassportScannerWidget> {
           alignment: Alignment.center,
           child: CameraAwesomeBuilder.awesome(
             imageAnalysisConfig: AnalysisConfig(
-              androidOptions: const AndroidAnalysisOptions.nv21(width: 640),
+              androidOptions: const AndroidAnalysisOptions.nv21(width: 1280),
               maxFramesPerSecond: 3,
               autoStart: true,
             ),
@@ -197,24 +225,84 @@ class _PassportScannerWidgetState extends State<PassportScannerWidget> {
       final frame = img.cropToScanArea();
       if (frame == null) return;
 
+      final watch = Stopwatch()..start();
       final RecognizedText recognizedText = await _textRecognizer.processImage(
         frame.toInputImage(),
       );
+      final mlKitTime = watch.elapsed;
 
       final textLines = extractMrzTextLines(recognizedText);
       final lines = textLines.map(mrzText).map(cleanup).toList();
 
       if (lines.isEmpty) {
+        _arbiter.reset();
         _reportNoMrz();
         return;
       }
 
       final mrz = normalizeTd3(restoreFillers(lines));
-      final result = parseWithArbitration(mrz);
+      final mlKitResult = parseWithArbitration(mrz);
+      final location = locateMrzInFrame(textLines, frame);
 
+      // Tesseract reads the lines ML Kit located, cut out of the whole
+      // frame: the scan-area crop may clip a line ML Kit still made out.
+      final reader = _lineReader;
+      var tesseractAvailable = reader != null && await reader.ensureReady();
+      List<String>? tesseractLines;
+      MRZResult? tesseractResult;
+      var preparationTime = Duration.zero;
+      var tesseractTime = Duration.zero;
+      if (tesseractAvailable && location != null) {
+        final raw = img.snapshot();
+        final preparation = raw == null
+            ? null
+            : LinePreparation.fromFrame(raw, location);
+        watch.reset();
+        final images = preparation == null
+            ? null
+            : await compute(prepareLines, preparation);
+        preparationTime = watch.elapsed;
+        if (images != null) {
+          watch.reset();
+          tesseractLines = await reader.readLines(images.lines);
+          tesseractTime = watch.elapsed;
+          if (tesseractLines == null) {
+            tesseractAvailable = false;
+          } else {
+            tesseractResult = parseRecognizedLines(tesseractLines)?.result;
+          }
+        }
+      }
+      if (_disposed) return;
+
+      final choice = _arbiter.choose(
+        tesseract: tesseractResult,
+        mlKit: mlKitResult,
+        tesseractAvailable: tesseractAvailable,
+      );
+      widget.onReadDiagnostics?.call(
+        MrzReadDiagnostics(
+          mlKitLines: mrz,
+          mlKitResult: mlKitResult,
+          tesseractLines: tesseractLines,
+          tesseractResult: tesseractResult,
+          engine: choice.engine,
+          mlKitTime: mlKitTime,
+          preparationTime: preparationTime,
+          tesseractTime: tesseractTime,
+        ),
+      );
+
+      final result = choice.result;
       if (result == null) {
-        debugPrint("MRZ lines found but failed check-digit validation");
-        _reportParsingFailed(mrz);
+        if (mlKitResult == null) {
+          debugPrint("MRZ lines found but failed check-digit validation");
+          _reportParsingFailed(mrz);
+        } else {
+          // ML Kit's reading validates, but Tesseract's does not yet; the
+          // arbiter holds it back for a few frames (see EngineArbiter).
+          debugPrint("MRZ read by ML Kit only; waiting for Tesseract");
+        }
         return;
       }
 
@@ -235,7 +323,7 @@ class _PassportScannerWidgetState extends State<PassportScannerWidget> {
               PageCaptureRequest(
                 frame: raw,
                 scanArea: frame.uprightRectInFrame,
-                mrz: locateMrzInFrame(textLines, frame),
+                mrz: location,
               ),
             );
       if (!mounted) return;

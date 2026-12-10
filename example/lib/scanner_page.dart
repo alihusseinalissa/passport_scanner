@@ -34,6 +34,10 @@ class ScannerPage extends StatefulWidget {
 class _ScannerPageState extends State<ScannerPage> {
   _ScanHint _hint = _ScanHint.searching;
 
+  /// What each recognizer read on the latest frame with an MRZ in it; the
+  /// one that completes the scan goes out with the result.
+  MrzReadDiagnostics? _lastRead;
+
   void _setHint(_ScanHint hint) {
     if (!mounted || _hint == hint) return;
     setState(() => _hint = hint);
@@ -51,10 +55,16 @@ class _ScannerPageState extends State<ScannerPage> {
             showFlashButton: true,
             onNoMrzFound: () => _setHint(_ScanHint.noMrz),
             onParsingFailed: (_) => _setHint(_ScanHint.unreadable),
+            onReadDiagnostics: (diagnostics) => _lastRead = diagnostics,
             onScanned: (result, imagePath) {
-              Navigator.of(
-                context,
-              ).pop(Scan(result, imagePath, ScanSource.camera));
+              Navigator.of(context).pop(
+                Scan(
+                  result,
+                  imagePath,
+                  ScanSource.camera,
+                  diagnostics: _lastRead,
+                ),
+              );
             },
           ),
           SafeArea(

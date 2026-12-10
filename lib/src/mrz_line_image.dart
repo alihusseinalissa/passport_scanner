@@ -686,3 +686,48 @@ GrayImage? _cutLine(GrayImage ink, int y0, int y1) {
   }
   return out;
 }
+
+/// The band around an MRZ, cut out of a live frame as luminance, with what
+/// [prepareMrzLines] needs to work on it. Plain data, so it can cross to a
+/// worker isolate without the frame it came from.
+class LinePreparation {
+  const LinePreparation(this.source, this.region, this.scale);
+
+  /// Cuts the band around [mrz] — located in the upright frame — out of
+  /// [frame]; `null` when none of it is inside the frame.
+  static LinePreparation? fromFrame(RawFrame frame, MrzLocation mrz) {
+    final sideways = frame.uprightDegrees == 90 || frame.uprightDegrees == 270;
+    final band = bandAround(mrz);
+    final bounds = band.region.boundsIn(
+      sideways ? frame.height : frame.width,
+      sideways ? frame.width : frame.height,
+    );
+    if (bounds == null) return null;
+    return LinePreparation(
+      grayRegionOfFrame(frame, bounds),
+      band.region.shifted(bounds.topLeft),
+      band.scale,
+    );
+  }
+
+  /// As [fromFrame], for a decoded upright [image].
+  static LinePreparation? fromImage(imglib.Image image, MrzLocation mrz) {
+    final band = bandAround(mrz);
+    final bounds = band.region.boundsIn(image.width, image.height);
+    if (bounds == null) return null;
+    return LinePreparation(
+      GrayImage.fromImage(image, bounds),
+      band.region.shifted(bounds.topLeft),
+      band.scale,
+    );
+  }
+
+  final GrayImage source;
+  final BandRegion region;
+  final double scale;
+}
+
+/// [prepareMrzLines] over a [LinePreparation]; a top-level function so it can
+/// run under `compute`.
+MrzLineImages? prepareLines(LinePreparation request) =>
+    prepareMrzLines(request.source, request.region, request.scale);

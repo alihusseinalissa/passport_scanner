@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:mrz_parser/mrz_parser.dart';
 import 'package:passport_scanner/passport_scanner.dart';
 
+import 'engine_comparison.dart';
 import 'mrz_format.dart';
 import 'result_view.dart';
 import 'scanner_page.dart';
@@ -57,11 +58,15 @@ enum ScanSource {
 
 /// A scan, plus the image it came from, where it came from and when.
 class Scan {
-  Scan(this.result, this.imagePath, this.source) : at = DateTime.now();
+  Scan(this.result, this.imagePath, this.source, {this.diagnostics})
+    : at = DateTime.now();
 
   final MRZResult result;
   final String? imagePath;
   final ScanSource source;
+
+  /// What each recognizer read on the frame or image that gave [result].
+  final MrzReadDiagnostics? diagnostics;
   final DateTime at;
 }
 
@@ -99,10 +104,17 @@ class _HomePageState extends State<HomePage> {
       if (!mounted) return;
       if (scan.isSuccess) {
         setState(
-          () => _scan = Scan(scan.result!, scan.imagePath, ScanSource.gallery),
+          () => _scan = Scan(
+            scan.result!,
+            scan.imagePath,
+            ScanSource.gallery,
+            diagnostics: scan.diagnostics,
+          ),
         );
       } else if (scan.failure != PassportScanFailure.cancelled) {
         _showMessage(_failureMessage(scan.failure!));
+        final diagnostics = scan.diagnostics;
+        if (diagnostics != null) _showComparison(diagnostics);
       }
     } finally {
       if (mounted) setState(() => _reading = false);
@@ -118,6 +130,20 @@ class _HomePageState extends State<HomePage> {
       'The two lines were found but failed their check digits — '
           'try a sharper photo',
   };
+
+  /// Shows what each recognizer read from an image that failed to scan.
+  void _showComparison(MrzReadDiagnostics diagnostics) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: EngineComparisonCard(diagnostics: diagnostics),
+        ),
+      ),
+    );
+  }
 
   Future<void> _copyAll() async {
     final scan = _scan;
@@ -169,12 +195,23 @@ class _HomePageState extends State<HomePage> {
                           onScan: _scanWithCamera,
                           onPickImage: _scanFromGallery,
                         )
-                      : ScanResultView(
-                          result: scan.result,
-                          imagePath: scan.imagePath,
-                          scannedAt: scan.at,
-                          sourceIcon: scan.source.icon,
-                          sourceLabel: scan.source.label,
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ScanResultView(
+                              result: scan.result,
+                              imagePath: scan.imagePath,
+                              scannedAt: scan.at,
+                              sourceIcon: scan.source.icon,
+                              sourceLabel: scan.source.label,
+                            ),
+                            if (scan.diagnostics != null) ...[
+                              const SizedBox(height: 16),
+                              EngineComparisonCard(
+                                diagnostics: scan.diagnostics!,
+                              ),
+                            ],
+                          ],
                         ),
                 ),
               ),
