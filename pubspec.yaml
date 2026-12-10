@@ -30,6 +30,8 @@ flutter:
       android:
         package: com.alihusseinalissa.passport_scanner
         pluginClass: PassportScannerPlugin
+      ios:
+        pluginClass: PassportScannerPlugin
 
   assets:
     - assets/tessdata/mrz.traineddata
