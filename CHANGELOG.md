@@ -1,3 +1,27 @@
+## Unreleased
+
+* The MRZ is now read by Tesseract with a model trained on OCR-B, the font the
+  MRZ is printed in. ML Kit still finds the two lines; they are then cut out of
+  the frame or photo, straightened, evened out in lighting and read by
+  Tesseract. This addresses ML Kit reading the filler `<` as `K`, which
+  produced names such as `MARIAK` that pass every check digit. Tesseract's
+  reading is used whenever it validates; ML Kit's is the fallback, at once for
+  a still image and after four rejected frames in a row on the camera.
+* New `useTesseract` parameter (default `true`) on `PassportScannerWidget`,
+  `PassportImageScanner`, `scanPassportImage` and `scanPassportFromGallery`;
+  `false` restores ML Kit alone.
+* New diagnostics for comparing the two recognizers:
+  `PassportScannerWidget.onReadDiagnostics` and `PassportScan.diagnostics`,
+  both carrying a `MrzReadDiagnostics`.
+* A read with one extra character at an end of a line — typically the page
+  edge — is now repaired when the check digits confirm the repair.
+* Android camera frames are analysed at 1280 pixels wide instead of 640, which
+  roughly doubles the size of each MRZ character.
+* **Requirements:** the package now contains native code. Flutter 3.41 or
+  newer is required. On Android, Tesseract4Android is fetched from JitPack (see
+  the README if your Gradle settings forbid project repositories). On iOS,
+  Tesseract ships inside the package; nothing to set up.
+
 ## 1.1.1
 
 * Fixed the captured image on iOS, which came out a quarter turn round and

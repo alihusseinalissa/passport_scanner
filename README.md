@@ -2,7 +2,25 @@
 
 Easily scan passports to extract their information from the MRZ code.
 This package reads the MRZ (Machine Readable Zone) and parses it to extract the information, either **live from the device camera** or from a **still image picked from the gallery**.
+## How the MRZ is read
+[ML Kit](https://pub.dev/packages/google_mlkit_text_recognition) finds the two
+MRZ lines. The lines are then cut out of the image, straightened, and read by
+[Tesseract](https://github.com/tesseract-ocr/tesseract) with a model trained on
+OCR-B, the font the MRZ is printed in. ML Kit's recognizer is a general one and
+tends to read the filler `<` as `K`, a mistake no check digit can catch, since
+both characters weigh the same; the dedicated model does not make it.
+
+Tesseract's reading is used whenever it passes the check digits. ML Kit's own
+reading is the fallback: at once for a still image, and on the camera only
+after Tesseract's has been rejected on four frames in a row. Pass
+`useTesseract: false` to the widget or the scan functions to use ML Kit alone.
+
+Tesseract and its model add about 4.5 MB to an Android download for one
+architecture and about 3.6 MB to an iOS app.
+
 ## Setup
+-   Flutter 3.41 or newer.
+
 Since this package is using [ML Kit](https://pub.dev/packages/google_mlkit_text_recognition) for text recognition, you must satisfy its requirements:
 ### iOS
 -   Minimum iOS Deployment Target: 15.5
@@ -44,11 +62,29 @@ end
 
 Notice that the minimum  `IPHONEOS_DEPLOYMENT_TARGET`  is 15.5, you can set it to something newer but not older.
 
+No extra step is needed for Tesseract on iOS: it ships inside the package as a
+static library and works with both Swift Package Manager and CocoaPods.
+
 ### Android
 
 -   minSdkVersion: 21
 -   targetSdkVersion: 35
 -   compileSdkVersion: 35
+
+Tesseract comes from [Tesseract4Android](https://github.com/adaptech-cz/Tesseract4Android),
+which is published on JitPack. The package adds that repository to your build by
+itself. Only if your `settings.gradle` forbids repositories declared by projects
+(`RepositoriesMode.FAIL_ON_PROJECT_REPOS`) do you need to add it there yourself:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven { url = uri("https://jitpack.io") }
+    }
+}
+```
 
 ### Camera and photo permissions
 There is **no need** to request permissions yourself; the camera and the photo picker each ask for what they need.
@@ -95,6 +131,8 @@ Scaffold(
 | `onNoMrzFound`    | `void Function()?`                         | `null`   | Called when an analyzed frame contains no MRZ-shaped lines. Throttled to once every 2 seconds. |
 | `precision`       | `int`                                      | `2`      | Number of identical, validated reads required before `onScanned` fires. Must be at least 1; `1` accepts the first validated read. |
 | `showFlashButton` | `bool`                                     | `false`  | Whether to show a torch toggle in the top-left corner of the preview. |
+| `useTesseract`    | `bool`                                     | `true`   | Whether the MRZ lines are read by Tesseract (see [How the MRZ is read](#how-the-mrz-is-read)). With `false`, ML Kit's reading is used as it is. |
+| `onReadDiagnostics` | `void Function(MrzReadDiagnostics)?`     | `null`   | Called for every frame with MRZ-shaped lines, with what each recognizer read, which reading was used and how long each stage took. For comparing the recognizers; not needed for scanning. |
 
 `onScanned` fires only once. To scan another passport, rebuild the widget
 (for example, push a new scanner screen).
@@ -159,6 +197,18 @@ for (final path in paths) {
 await scanner.dispose();
 ```
 
+
+## Third-party components
+-   [Tesseract OCR](https://github.com/tesseract-ocr/tesseract), Apache License 2.0.
+-   [Leptonica](https://github.com/DanBloomberg/leptonica), BSD 2-Clause License.
+-   [Tesseract4Android](https://github.com/adaptech-cz/Tesseract4Android), Apache License 2.0.
+-   The MRZ model (`assets/tessdata/mrz.traineddata`) is the `tessdata_fast` model
+    of [DoubangoTelecom/tesseractMRZ](https://github.com/DoubangoTelecom/tesseractMRZ),
+    BSD 3-Clause License.
+
+The licence texts are in `assets/tessdata/` and `ios/passport_scanner/Frameworks/`.
+The iOS library is built from the official source releases by
+`tool/build_ios_tesseract.sh`.
 
 ## Support Us
 
