@@ -145,6 +145,14 @@ class _PassportScannerWidgetState extends State<PassportScannerWidget> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    // Load the engine and its model while the camera starts, not on the
+    // first frame that shows an MRZ.
+    _lineReader?.ensureReady();
+  }
+
+  @override
   void dispose() {
     _disposed = true;
     // Frames arrive asynchronously; closing the recognizer while a
@@ -201,10 +209,10 @@ class _PassportScannerWidgetState extends State<PassportScannerWidget> {
             theme: AwesomeTheme(
               bottomActionsBackgroundColor: Colors.transparent,
             ),
-            previewDecoratorBuilder: (state, preview) => Positioned.fill(
-              child: CustomPaint(
-                painter: ScanAreaPainter(previewSize: preview.previewSize),
-              ),
+            // camerawesome already places this in a Positioned.fill; a second
+            // one here trips Flutter's competing-ParentDataWidget assertion.
+            previewDecoratorBuilder: (state, preview) => CustomPaint(
+              painter: ScanAreaPainter(previewSize: preview.previewSize),
             ),
             onImageForAnalysis: (img) => _processImageMrz(img),
             saveConfig: SaveConfig.photo(),
