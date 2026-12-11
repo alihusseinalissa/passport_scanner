@@ -251,4 +251,29 @@ void main() {
     final shifted = region.shifted(const Point(0, 18));
     expect(shifted.origin, const Point(-10.0, 2.0));
   });
+
+  test('a LinePreparation survives being saved and restored', () {
+    final saved = LinePreparation(
+      GrayImage(3, 2, Uint8List.fromList([1, 2, 3, 4, 5, 6])),
+      const BandRegion(
+        origin: Point(1.5, -2),
+        direction: Point(0.6, 0.8),
+        width: 120,
+        height: 30.5,
+      ),
+      2.25,
+    );
+    final restored = LinePreparation.restore(
+      saved.describe(),
+      saved.source.bytes,
+    );
+    expect(restored.source.width, 3);
+    expect(restored.source.height, 2);
+    expect(restored.source.bytes, [1, 2, 3, 4, 5, 6]);
+    expect(restored.region.origin, const Point(1.5, -2.0));
+    expect(restored.region.direction, const Point(0.6, 0.8));
+    expect(restored.region.width, 120);
+    expect(restored.region.height, 30.5);
+    expect(restored.scale, 2.25);
+  });
 }

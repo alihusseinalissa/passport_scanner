@@ -175,6 +175,7 @@ class MrzReadDiagnostics {
     required this.mlKitTime,
     required this.preparationTime,
     required this.tesseractTime,
+    this.preparation,
   });
 
   /// ML Kit's MRZ lines, as fed to the parser.
@@ -202,6 +203,11 @@ class MrzReadDiagnostics {
 
   /// Time spent in Tesseract.
   final Duration tesseractTime;
+
+  /// The part of the camera frame the lines were cut from, with where they
+  /// lie in it. Only for recording frames while the reader is being tuned;
+  /// `null` for still images and when the lines were not cut out.
+  final LinePreparation? preparation;
 }
 
 /// Decides, frame after frame, whose result to use.

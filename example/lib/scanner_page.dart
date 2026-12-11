@@ -42,6 +42,9 @@ class _ScannerPageState extends State<ScannerPage> {
   /// How the recognizers did over this scan; one log line per frame.
   final _tally = ReadTally();
 
+  /// Keeps each frame's MRZ region for replay (debug builds only).
+  final _recorder = FrameRecorder();
+
   void _setHint(_ScanHint hint) {
     if (!mounted || _hint == hint) return;
     setState(() => _hint = hint);
@@ -62,6 +65,7 @@ class _ScannerPageState extends State<ScannerPage> {
             onReadDiagnostics: (diagnostics) {
               _lastRead = diagnostics;
               debugPrint(_tally.add(diagnostics));
+              _recorder.save(diagnostics);
             },
             onScanned: (result, imagePath) {
               debugPrint('[recognizers] ${_tally.summary}');

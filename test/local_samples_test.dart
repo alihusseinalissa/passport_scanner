@@ -46,6 +46,14 @@ void main() {
   final model = Platform.environment['PASSPORT_MODEL'] ?? 'mrz_fast';
   final whitelist = Platform.environment['PASSPORT_WHITELIST'] == '1';
 
+  // PASSPORT_PITCH shrinks each photo until an MRZ character is that many
+  // pixels wide, as in a camera frame (about 20 on a phone), and
+  // PASSPORT_BLUR then blurs it by that radius. The targets below are for
+  // the photos as they are, so they are not checked in this mode.
+  final pitch = double.tryParse(Platform.environment['PASSPORT_PITCH'] ?? '');
+  final blur = int.tryParse(Platform.environment['PASSPORT_BLUR'] ?? '') ?? 0;
+  final only = Platform.environment['PASSPORT_MODES']?.split(',');
+
   test(
     'line preparation on local sample passports',
     skip: folder == null ? 'PASSPORT_SAMPLES is not set' : null,
@@ -96,10 +104,32 @@ void main() {
             : imglib.copyRotate(decoded, angle: rot);
         final size = (s['upright_size'] as List).cast<int>();
         expect([upright.width, upright.height], size, reason: 'orientation');
-        final gray = GrayImage.fromImage(upright);
         final truth = _pipeline((s['truth'] as List).cast<String>())!;
 
-        final box = (s['box'] as List).cast<int>();
+        // How much the photo is shrunk to imitate a camera frame.
+        var f = 1.0;
+        var frame = upright;
+        if (pitch != null) {
+          final full = locateMrz([
+            for (final line in s['lines'] as List)
+              [
+                for (final c in line as List)
+                  Point((c[0] as num).toDouble(), (c[1] as num).toDouble()),
+              ],
+          ])!;
+          f = min(1.0, pitch / (full.pxPerMm * mrzWidthMm / 44));
+          frame = imglib.copyResize(
+            upright,
+            width: (upright.width * f).round(),
+            interpolation: imglib.Interpolation.average,
+          );
+          if (blur > 0) frame = imglib.gaussianBlur(frame, radius: blur);
+        }
+        final gray = GrayImage.fromImage(frame);
+
+        final box = [
+          for (final v in (s['box'] as List).cast<int>()) (v * f).round(),
+        ];
         // Corner points of the two lines, as a recognizer would report
         // them; [cut] drops that share of each line's right end (lost
         // fillers) and [grow] inflates each box's height.
@@ -108,7 +138,7 @@ void main() {
             () {
               final p = [
                 for (final c in line as List)
-                  Point((c[0] as num).toDouble(), (c[1] as num).toDouble()),
+                  Point((c[0] as num) * f, (c[1] as num) * f),
               ];
               Point<double> mix(Point<double> a, Point<double> b, double t) =>
                   Point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
@@ -140,6 +170,7 @@ void main() {
 
         final report = StringBuffer('#${s['index']}');
         for (final MapEntry(key: mode, value: input) in inputs.entries) {
+          if (only != null && !only.contains(mode)) continue;
           List<String> lines = const [];
           if (input != null) {
             final watch = Stopwatch()..start();
@@ -166,9 +197,7 @@ void main() {
               ' ${truth.keys.where((k) => truth[k] != result![k]).toList()}',
             );
           }
-          if (outcome == 'rejected') {
-            report.write(' ${lines.map((l) => l.length).toList()}');
-          }
+          report.write(' ${lines.map((l) => l.length).join('/')}');
         }
         // ignore: avoid_print
         print(report);
@@ -183,8 +212,111 @@ void main() {
       // 1 wrong of 17 with the same model. 'located' is what the package
       // does: the band is placed from the recognizer's line boxes. The other
       // modes show how far the boxes can be off before reads suffer.
+      if (pitch != null) return;
       expect(totals['located']!['correct'], greaterThanOrEqualTo(11));
       expect(totals['located']!['wrong'], lessThanOrEqualTo(1));
+    },
+  );
+
+  // Frames recorded on a phone by the example app's FrameRecorder, pulled
+  // into PASSPORT_LIVE (one folder per scan). Each is prepared again with
+  // the code as it is now and read with the desktop Tesseract, so a change
+  // to the preparation can be judged on real camera frames.
+  final live = Platform.environment['PASSPORT_LIVE'];
+  test(
+    'line preparation on recorded camera frames',
+    skip: live == null ? 'PASSPORT_LIVE is not set' : null,
+    timeout: const Timeout(Duration(minutes: 10)),
+    () async {
+      final tessdata =
+          Platform.environment['PASSPORT_TESSDATA'] ??
+          '${Platform.environment['PASSPORT_SAMPLES']}/tessdata';
+      final work = Directory.systemTemp.createTempSync('mrz_live_');
+      addTearDown(() => work.deleteSync(recursive: true));
+      final keep = Platform.environment['PASSPORT_KEEP'];
+
+      String key(MRZResult r) => _fields(r)!.values.join('|');
+      var frames = 0, valid = 0, agreeing = 0, differing = 0;
+      var deviceValid = 0, mlKitValid = 0;
+      final scans = Directory(live!).listSync().whereType<Directory>().toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      for (final scan in scans) {
+        final saved = [
+          for (final f in scan.listSync().whereType<File>())
+            if (f.path.endsWith('.json')) f,
+        ]..sort((a, b) => a.path.compareTo(b.path));
+        final name = scan.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+
+        // What the scan most often validated to, by either recognizer, is
+        // taken as its truth.
+        final votes = <String, int>{};
+        final headers = <Map<String, dynamic>>[];
+        for (final f in saved) {
+          final h = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+          headers.add(h);
+          for (final lines in [h['mlKitLines'], h['tesseractLines']]) {
+            if (lines == null) continue;
+            final r = parseRecognizedLines((lines as List).cast<String>());
+            if (r != null) {
+              votes[key(r.result)] = (votes[key(r.result)] ?? 0) + 1;
+            }
+          }
+        }
+        final truth = votes.isEmpty
+            ? null
+            : (votes.entries.toList()
+                    ..sort((a, b) => b.value.compareTo(a.value)))
+                  .first
+                  .key;
+
+        final report = StringBuffer('$name:');
+        for (final (i, f) in saved.indexed) {
+          final h = headers[i];
+          final pixels = File(
+            f.path.replaceAll('.json', '.gray'),
+          ).readAsBytesSync();
+          final images = prepareLines(LinePreparation.restore(h, pixels));
+          final lines = <String>[];
+          for (final (n, line) in (images?.lines ?? <GrayImage>[]).indexed) {
+            final png = File('${keep ?? work.path}/${name}_${i}_$n.png')
+              ..writeAsBytesSync(imglib.encodePng(line.toImage()));
+            final out = await Process.run('tesseract', [
+              png.path,
+              'stdout',
+              '--tessdata-dir',
+              tessdata,
+              '-l',
+              model,
+              '--psm',
+              '7',
+            ]);
+            lines.add((out.stdout as String).trim().split('\n').first.trim());
+          }
+          final result = parseRecognizedLines(lines)?.result;
+          frames++;
+          if (h['tesseractValid'] == true) deviceValid++;
+          if (h['mlKitValid'] == true) mlKitValid++;
+          final verdict = result == null
+              ? '-'
+              : key(result) == truth
+              ? 'ok'
+              : 'DIFF';
+          if (result != null) valid++;
+          if (verdict == 'ok') agreeing++;
+          if (verdict == 'DIFF') differing++;
+          report.write(
+            ' $verdict(${lines.map((l) => l.replaceAll(' ', '').length).join('/')})',
+          );
+        }
+        // ignore: avoid_print
+        print(report);
+      }
+      // ignore: avoid_print
+      print(
+        'live: $frames frames; Tesseract now valid on $valid '
+        '($agreeing agree with the scan, $differing differ); on the device '
+        'it was valid on $deviceValid, ML Kit on $mlKitValid',
+      );
     },
   );
 }

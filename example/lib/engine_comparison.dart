@@ -1,5 +1,10 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:passport_scanner/passport_scanner.dart';
+import 'package:path_provider/path_provider.dart';
 
 /// What each recognizer read from the last frame or image, side by side:
 /// the two MRZ lines as each gave them, whether they validated, which
@@ -273,5 +278,53 @@ class ReadTally {
       }
     }
     return out.isEmpty ? 'readings identical' : 'differ at ${out.join(', ')}';
+  }
+}
+
+/// Saves, in debug builds only, the part of every camera frame the MRZ lines
+/// were cut from, with what each recognizer read, so the frames can be
+/// replayed on a desktop while the line preparation is tuned.
+///
+/// The files hold the MRZ of whatever was scanned. They stay in the app's
+/// own documents folder (`mrz_frames/<scan>/`) until the app is uninstalled
+/// or its data cleared.
+class FrameRecorder {
+  FrameRecorder() : _scan = DateTime.now().millisecondsSinceEpoch.toString();
+
+  final String _scan;
+  Future<Directory>? _folder;
+  int _count = 0;
+
+  /// Saves one frame; does nothing in release and profile builds.
+  Future<void> save(MrzReadDiagnostics d) async {
+    final preparation = d.preparation;
+    if (!kDebugMode || preparation == null) return;
+    final n = (++_count).toString().padLeft(3, '0');
+    try {
+      final folder = await (_folder ??= _create());
+      await File(
+        '${folder.path}/$n.gray',
+      ).writeAsBytes(preparation.source.bytes);
+      await File('${folder.path}/$n.json').writeAsString(
+        jsonEncode({
+          ...preparation.describe(),
+          'mlKitLines': d.mlKitLines,
+          'mlKitValid': d.mlKitResult != null,
+          'tesseractLines': d.tesseractLines,
+          'tesseractValid': d.tesseractResult != null,
+          'engine': d.engine?.name,
+        }),
+      );
+    } catch (e) {
+      debugPrint('[recognizers] frame not saved: $e');
+    }
+  }
+
+  Future<Directory> _create() async {
+    final documents = await getApplicationDocumentsDirectory();
+    final folder = Directory('${documents.path}/mrz_frames/$_scan');
+    await folder.create(recursive: true);
+    debugPrint('[recognizers] saving frames to ${folder.path}');
+    return folder;
   }
 }

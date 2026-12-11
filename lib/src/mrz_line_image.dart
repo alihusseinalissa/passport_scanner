@@ -722,9 +722,41 @@ class LinePreparation {
     );
   }
 
+  /// Rebuilds a request saved with [describe] and its [source] pixels, so a
+  /// frame recorded on a device can be prepared again elsewhere.
+  factory LinePreparation.restore(
+    Map<String, dynamic> saved,
+    Uint8List pixels,
+  ) {
+    double n(String key) => (saved[key] as num).toDouble();
+    return LinePreparation(
+      GrayImage(saved['width'] as int, saved['height'] as int, pixels),
+      BandRegion(
+        origin: Point(n('originX'), n('originY')),
+        direction: Point(n('directionX'), n('directionY')),
+        width: n('regionWidth'),
+        height: n('regionHeight'),
+      ),
+      n('scale'),
+    );
+  }
+
   final GrayImage source;
   final BandRegion region;
   final double scale;
+
+  /// Everything but the pixels of [source], as plain values.
+  Map<String, Object> describe() => {
+    'width': source.width,
+    'height': source.height,
+    'originX': region.origin.x,
+    'originY': region.origin.y,
+    'directionX': region.direction.x,
+    'directionY': region.direction.y,
+    'regionWidth': region.width,
+    'regionHeight': region.height,
+    'scale': scale,
+  };
 }
 
 /// [prepareMrzLines] over a [LinePreparation]; a top-level function so it can

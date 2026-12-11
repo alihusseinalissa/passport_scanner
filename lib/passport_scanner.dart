@@ -260,9 +260,10 @@ class _PassportScannerWidgetState extends State<PassportScannerWidget> {
       MRZResult? tesseractResult;
       var preparationTime = Duration.zero;
       var tesseractTime = Duration.zero;
+      LinePreparation? preparation;
       if (tesseractAvailable && location != null) {
         final raw = img.snapshot();
-        final preparation = raw == null
+        preparation = raw == null
             ? null
             : LinePreparation.fromFrame(raw, location);
         watch.reset();
@@ -298,6 +299,7 @@ class _PassportScannerWidgetState extends State<PassportScannerWidget> {
           mlKitTime: mlKitTime,
           preparationTime: preparationTime,
           tesseractTime: tesseractTime,
+          preparation: preparation,
         ),
       );
 
