@@ -58,7 +58,7 @@ enum ScanSource {
 
 /// A scan, plus the image it came from, where it came from and when.
 class Scan {
-  Scan(this.result, this.imagePath, this.source, {this.diagnostics})
+  Scan(this.result, this.imagePath, this.source, {this.diagnostics, this.tally})
     : at = DateTime.now();
 
   final MRZResult result;
@@ -67,6 +67,9 @@ class Scan {
 
   /// What each recognizer read on the frame or image that gave [result].
   final MrzReadDiagnostics? diagnostics;
+
+  /// How the recognizers did over the camera scan that gave [result].
+  final ReadTally? tally;
   final DateTime at;
 }
 
@@ -209,6 +212,7 @@ class _HomePageState extends State<HomePage> {
                               const SizedBox(height: 16),
                               EngineComparisonCard(
                                 diagnostics: scan.diagnostics!,
+                                tally: scan.tally,
                               ),
                             ],
                           ],
