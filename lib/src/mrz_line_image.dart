@@ -259,6 +259,16 @@ const _blackHatWindow = 21;
 /// White border added around each line.
 const _border = 24;
 
+/// How a line's ends are found (see [_cutLine]): half-width of the smoothing
+/// of the column profile, the share of a well-inked column that counts as
+/// ink, and the gap, in characters, that ends the line.
+///
+/// Set on camera frames recorded on a phone: with the earlier, looser values
+/// (6, 0.18 and about 1.3 characters) half as many of them read correctly.
+const _columnSmoothing = 10;
+const _inkThreshold = 0.3;
+const _endGapChars = 0.9;
+
 /// Cuts the two MRZ lines out of [source].
 ///
 /// [region] is where the lines are; [scale] is output pixels per source
@@ -275,7 +285,11 @@ MrzLineImages? prepareMrzLines(
   BandRegion region,
   double scale,
 ) {
+  // Width of a character in the prepared band; less than asked for when the
+  // band had to be scaled down to fit.
+  var pitch = preparedCharPitch;
   if (region.width * scale > _maxBandWidth) {
+    pitch *= _maxBandWidth / region.width / scale;
     scale = _maxBandWidth / region.width;
   }
   if (region.width * scale < 200 || region.height * scale < 20) return null;
@@ -295,7 +309,7 @@ MrzLineImages? prepareMrzLines(
 
   final lines = <GrayImage>[];
   for (final (y0, y1) in two) {
-    final line = _cutLine(ink, y0, y1);
+    final line = _cutLine(ink, y0, y1, pitch);
     if (line == null) return null;
     lines.add(line);
   }
@@ -619,7 +633,7 @@ List<(int, int)>? _twoLines(List<double> rows) {
 ///
 /// The text is the longest stretch of inked columns with no gap wider than
 /// about one character, which drops a dark bar or a page edge at either end.
-GrayImage? _cutLine(GrayImage ink, int y0, int y1) {
+GrayImage? _cutLine(GrayImage ink, int y0, int y1, double pitch) {
   y0 = max(0, y0);
   y1 = min(ink.height, y1);
   final h = y1 - y0;
@@ -628,18 +642,25 @@ GrayImage? _cutLine(GrayImage ink, int y0, int y1) {
   final top = max(0, y0 - pad);
   final bottom = min(ink.height, y1 + pad);
 
-  final columns = _smooth(_columnMeans(ink, y0, y1), 6);
+  // The line is the longest stretch of inked columns. What lies beyond a
+  // clear gap is not text: every one of an MRZ line's 44 places is printed,
+  // so the page's edge, a fold or a thumb, about two characters away, must
+  // not be handed to the recognizer, which reads it as an extra character.
+  // The profile is smoothed and the threshold set well above the paper's
+  // own pattern, or that pattern bridges the gap.
+  final columns = _smooth(_columnMeans(ink, y0, y1), _columnSmoothing);
   final sorted = [...columns]..sort();
-  final threshold = 0.18 * sorted[(sorted.length * 0.9).floor()];
+  final threshold = _inkThreshold * sorted[(sorted.length * 0.9).floor()];
+  final gap = _endGapChars * pitch;
   (int, int)? best;
   int? start;
   var last = 0;
-  for (var x = 0; x < columns.length + 2 * h; x++) {
+  for (var x = 0; x < columns.length + gap + 2; x++) {
     final inked = x < columns.length && columns[x] > threshold;
     if (inked) {
       start ??= x;
       last = x;
-    } else if (start != null && x - last > 1.2 * h) {
+    } else if (start != null && x - last > gap) {
       if (best == null || last - start > best.$2 - best.$1) {
         best = (start, last);
       }
