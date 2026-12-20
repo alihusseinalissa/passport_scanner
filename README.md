@@ -15,6 +15,10 @@ reading is the fallback: at once for a still image, and on the camera only
 after Tesseract's has been rejected on four frames in a row. Pass
 `useTesseract: false` to the widget or the scan functions to use ML Kit alone.
 
+Whichever recognizer read it, a result is returned only if every check digit
+holds, its issuing State and nationality are codes from ICAO Doc 9303, and its
+sex is `M`, `F` or unspecified. The names are the one part nothing can verify.
+
 Tesseract and its model add about 4.5 MB to an Android download for one
 architecture and about 3.6 MB to an iOS app.
 

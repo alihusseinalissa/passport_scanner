@@ -15,6 +15,11 @@
   both carrying a `MrzReadDiagnostics`.
 * A read with one extra character at an end of a line — typically the page
   edge — is now repaired when the check digits confirm the repair.
+* A reading is now rejected when its issuing State or nationality is not a
+  code from ICAO Doc 9303 (ISO 3166-1 plus ICAO's own, such as `D`, `RKS` and
+  `XXA`), or when its sex is not `M`, `F` or unspecified. No check digit covers
+  these fields, so a misread such as `IRA` for `IRQ` used to be returned as a
+  valid scan. This applies to both recognizers.
 * Android camera frames are analysed at 1280 pixels wide instead of 640, which
   roughly doubles the size of each MRZ character.
 * **Requirements:** the package now contains native code. Flutter 3.41 or
