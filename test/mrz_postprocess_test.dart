@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:mrz_parser/mrz_parser.dart';
+import 'package:passport_scanner/src/country_codes.dart';
 import 'package:passport_scanner/src/mrz_postprocess.dart';
 
 // ICAO 9303 TD3 specimen.
@@ -428,6 +429,91 @@ void main() {
         parseWithArbitration([specimenLine1, specimenLine2.substring(1)]),
         isNull,
       );
+    });
+  });
+
+  group('fields no check digit covers', () {
+    String withNationality(String code) =>
+        specimenLine2.replaceRange(10, 13, code);
+    String withSex(String sex) => specimenLine2.replaceRange(20, 21, sex);
+
+    test('the specimen itself is accepted', () {
+      expect(parseWithArbitration([specimenLine1, specimenLine2]), isNotNull);
+    });
+
+    test('rejects an issuing State that is not an ICAO code', () {
+      final line1 = specimenLine1.replaceRange(2, 5, 'UTQ');
+      expect(parseWithArbitration([line1, specimenLine2]), isNull);
+    });
+
+    test('rejects a nationality that is not an ICAO code', () {
+      for (final code in ['UTA', 'UT<', 'U<O', 'IRO']) {
+        expect(
+          parseWithArbitration([specimenLine1, withNationality(code)]),
+          isNull,
+          reason: code,
+        );
+      }
+    });
+
+    test('rejects a digit read in the nationality even after it is turned '
+        'into its look-alike letter', () {
+      final mrz = normalizeTd3([specimenLine1, withNationality('IR0')]);
+      expect(mrz[1].substring(10, 13), 'IRO');
+      expect(parseWithArbitration(mrz), isNull);
+    });
+
+    test('accepts a code shorter than three letters, padded with fillers', () {
+      final result = parseWithArbitration([
+        specimenLine1.replaceRange(2, 5, 'D<<'),
+        withNationality('D<<'),
+      ]);
+      expect(result?.countryCode, 'D');
+      expect(result?.nationalityCountryCode, 'D');
+    });
+
+    test('accepts a nationality that differs from the issuing State', () {
+      final result = parseWithArbitration([
+        specimenLine1.replaceRange(2, 5, 'GBR'),
+        withNationality('GBN'),
+      ]);
+      expect(result?.nationalityCountryCode, 'GBN');
+    });
+
+    test('accepts male, female and unspecified', () {
+      Sex? sexOf(String c) =>
+          parseWithArbitration([specimenLine1, withSex(c)])?.sex;
+      expect(sexOf('M'), Sex.male);
+      expect(sexOf('F'), Sex.female);
+      expect(sexOf('P'), Sex.female, reason: 'a misread F');
+      expect(sexOf('<'), Sex.none);
+      expect(sexOf('X'), Sex.none);
+    });
+
+    test('rejects anything else at the sex position', () {
+      for (final c in ['7', '4', 'N', 'H', 'O']) {
+        expect(
+          parseWithArbitration([specimenLine1, withSex(c)]),
+          isNull,
+          reason: c,
+        );
+      }
+    });
+  });
+
+  group('icaoCodes', () {
+    test('holds only one to three capital letters', () {
+      final shape = RegExp(r'^[A-Z]{1,3}$');
+      expect(icaoCodes.where((c) => !shape.hasMatch(c)), isEmpty);
+    });
+
+    test('has the ISO list and the ICAO additions', () {
+      expect(icaoCodes, hasLength(278));
+      expect(
+        icaoCodes,
+        containsAll(['IRQ', 'USA', 'SSD', 'D', 'GBN', 'RKS', 'XXA', 'UNO']),
+      );
+      expect(icaoCodes, isNot(contains('IRA')));
     });
   });
 

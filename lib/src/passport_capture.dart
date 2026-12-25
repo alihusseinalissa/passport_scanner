@@ -6,6 +6,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:image/image.dart' as imglib;
 
 import 'frame_crop.dart';
+import 'mrz_line_image.dart';
 import 'passport_edges.dart';
 import 'scan_geometry.dart';
 
@@ -139,17 +140,18 @@ class StillPageRequest {
   final int jpegQuality;
 }
 
-/// Renders the passport page out of a still image as JPEG bytes, or returns
-/// `null` when the image cannot be decoded or the page cannot be found.
+/// Decodes [request]'s image upright, as ML Kit read it, and locates the MRZ
+/// in it; `null` when the image cannot be decoded or the MRZ's geometry
+/// cannot be trusted.
 ///
 /// ML Kit reads a file with its EXIF orientation applied and reports corners
 /// against that upright image — on Android certainly, on iOS by way of the
 /// `UIImage` orientation. Should a platform report them against the stored
 /// pixels instead, the corners are tried a second time rotated by the EXIF
 /// orientation, and the reading that yields a horizontal MRZ block wins.
-///
-/// A top-level function so it can run under `compute`.
-Uint8List? renderStillPage(StillPageRequest request) {
+({imglib.Image image, MrzLocation mrz})? _locateInStill(
+  StillPageRequest request,
+) {
   final imglib.Image? decoded;
   try {
     decoded = imglib.decodeImage(request.bytes);
@@ -189,11 +191,53 @@ Uint8List? renderStillPage(StillPageRequest request) {
     ]);
   }
   if (mrz == null) return null;
+  return (image: image, mrz: mrz);
+}
+
+/// Renders the passport page out of a still image as JPEG bytes, or returns
+/// `null` when the image cannot be decoded or the page cannot be found.
+///
+/// A top-level function so it can run under `compute`.
+Uint8List? renderStillPage(StillPageRequest request) {
+  final still = _locateInStill(request);
+  if (still == null) return null;
   return renderPageJpeg(
-    image,
-    mrz,
+    still.image,
+    still.mrz,
     quality: request.jpegQuality,
     maxWidth: _maxStillPageWidth,
+  );
+}
+
+/// What one decode of a still image yields: the two MRZ lines cut out for a
+/// second recognizer, and the passport page.
+class StillAnalysis {
+  const StillAnalysis({this.lines, this.page});
+
+  /// The MRZ lines, or `null` when they could not be located or told apart.
+  final MrzLineImages? lines;
+
+  /// The page as JPEG bytes, as [renderStillPage] gives it, or `null`.
+  final Uint8List? page;
+}
+
+/// Cuts the MRZ lines and the passport page out of a still image in one
+/// pass, so that the image — the slow part, for a camera photo — is decoded
+/// once.
+///
+/// A top-level function so it can run under `compute`.
+StillAnalysis analyzeStill(StillPageRequest request) {
+  final still = _locateInStill(request);
+  if (still == null) return const StillAnalysis();
+  final preparation = LinePreparation.fromImage(still.image, still.mrz);
+  return StillAnalysis(
+    lines: preparation == null ? null : prepareLines(preparation),
+    page: renderPageJpeg(
+      still.image,
+      still.mrz,
+      quality: request.jpegQuality,
+      maxWidth: _maxStillPageWidth,
+    ),
   );
 }
 

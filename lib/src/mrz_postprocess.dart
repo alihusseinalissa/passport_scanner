@@ -1,6 +1,8 @@
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:mrz_parser/mrz_parser.dart';
 
+import 'country_codes.dart';
+
 /// The MRZ alphabet as ML Kit reads it: `A–Z 0–9 <`, plus `«`, ML Kit's
 /// frequent misread of `<`, which the cleanup step maps back.
 final _mrzAlphabet = RegExp(r'^[A-Z0-9<«]+$');
@@ -326,7 +328,8 @@ const _documentNumberEnd = 9;
 
 MRZResult? _tryParse(List<String> mrz) {
   try {
-    return MRZParser.parse(completeCompositeCheckDigit(mrz));
+    final result = MRZParser.parse(completeCompositeCheckDigit(mrz));
+    return _fieldsArePossible(mrz, result) ? result : null;
   } on MRZException {
     return null;
   } on FormatException {
@@ -335,10 +338,45 @@ MRZResult? _tryParse(List<String> mrz) {
   }
 }
 
+/// What the sex position may hold: male, female, unspecified (`<`, and `X`
+/// as some documents print it), and `P`, which the parser reads as a
+/// misrecognized `F`.
+const _sexCharacters = {'M', 'F', '<', 'X', 'P'};
+
+/// Whether the fields no check digit covers hold values a document can
+/// carry: an issuing State and a nationality from [icaoCodes], and a sex
+/// from [_sexCharacters].
+///
+/// A misread there passes every check digit, and the parser itself accepts
+/// any three characters as a State and reports any unknown sex as
+/// unspecified.
+bool _fieldsArePossible(List<String> mrz, MRZResult result) {
+  if (!icaoCodes.contains(result.countryCode) ||
+      !icaoCodes.contains(result.nationalityCountryCode)) {
+    return false;
+  }
+  final sex = _sexCharacter(mrz);
+  return sex == null || _sexCharacters.contains(sex);
+}
+
+/// The character at the sex position, by document format; `null` for a
+/// shape that is none of them.
+String? _sexCharacter(List<String> mrz) {
+  final lengths = mrz.map((line) => line.length).toSet();
+  if (lengths.length != 1) return null;
+  return switch ((mrz.length, lengths.single)) {
+    (2, 44) || (2, 36) => mrz[1][20], // TD3 and TD2
+    (3, 30) => mrz[1][7], // TD1
+    _ => null,
+  };
+}
+
 /// Stage 4 — parse, validate, and arbitrate mixed fields.
 ///
-/// [MRZParser.parse] validates every TD3 check digit plus the composite, so a
-/// successful parse is a *verified* read. When it fails, the likely culprit
+/// [MRZParser.parse] validates every TD3 check digit plus the composite, and
+/// the issuing State, nationality and sex, which no check digit covers, must
+/// hold values a document can carry; so a successful parse is a *verified*
+/// read, short of a misread letter in a name. When it fails, the likely culprit
 /// is a look-alike confusion inside the document number — the one field
 /// stage 3 cannot touch, because only its check digit can tell `O` from `0`.
 ///

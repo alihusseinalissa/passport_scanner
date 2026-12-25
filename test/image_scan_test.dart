@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as imglib;
 import 'package:passport_scanner/passport_scanner.dart';
+import 'package:passport_scanner/src/mrz_line_image.dart';
+import 'package:passport_scanner/src/mrz_reader.dart';
 import 'package:passport_scanner/src/scan_geometry.dart';
 
 import 'passport_edges_test.dart' show Scene, rotatedPage;
@@ -46,6 +48,28 @@ Map<String, dynamic> _recognizedText(
       },
     ],
   };
+}
+
+/// Stands in for Tesseract: answers [text] for whatever lines it is shown.
+class _FakeLineReader implements MrzLineReader {
+  _FakeLineReader(this.text, {this.ready = true});
+
+  final List<String>? text;
+  final bool ready;
+  final seen = <List<GrayImage>>[];
+  bool disposed = false;
+
+  @override
+  Future<bool> ensureReady() async => ready;
+
+  @override
+  Future<List<String>?> readLines(List<GrayImage> lines) async {
+    seen.add(lines);
+    return text;
+  }
+
+  @override
+  Future<void> dispose() async => disposed = true;
 }
 
 void main() {
@@ -182,7 +206,9 @@ void main() {
 
     expect(scan.isSuccess, isTrue);
     expect(scan.imagePath, path);
-    expect(workDir.listSync().map((e) => e.path), [path]);
+    // No page was written. (The folder may also hold the Tesseract model,
+    // which is installed under the app-support directory — here, workDir.)
+    expect(workDir.listSync().whereType<File>().map((e) => e.path), [path]);
   });
 
   test('restores filler runs that ML Kit collapsed', () async {
@@ -282,5 +308,156 @@ void main() {
 
     final left = workDir.listSync().map((e) => e.path).toList();
     expect(left, [path]);
+  });
+
+  group('with a second recognizer', () {
+    // What ML Kit typically gets wrong: the filler after the given names
+    // read as K. Every check digit still passes.
+    final misread = _line1.replaceFirst('MARIA<', 'MARIAK');
+
+    /// A photo of a passport whose MRZ lines hold glyph-like strokes — the
+    /// plain scene draws them as solid bars, which no line cutter would take
+    /// for text — with ML Kit reporting [lines] at the right place.
+    Future<String> writePhoto(List<String> lines) async {
+      final scene = Scene(rotatedPage(240, 330, 400, 3));
+      final image = scene.render();
+      for (final p in image) {
+        if (p.r < 100 && (p.x ~/ 2).isEven) p.setRgb(220, 220, 220);
+      }
+      final path = '${workDir.path}/photo.jpg';
+      await File(path).writeAsBytes(imglib.encodeJpg(image, quality: 95));
+      responses = [lines];
+      points = scene.mrzLines();
+      return path;
+    }
+
+    test("uses the second recognizer's reading when it validates", () async {
+      final path = await writePhoto([misread, _line2]);
+      final reader = _FakeLineReader([_line1, _line2]);
+      final scanner = PassportImageScanner(lineReader: reader);
+
+      final scan = await scanner.scanFile(path, tryRotations: false);
+      await scanner.dispose();
+
+      expect(scan.isSuccess, isTrue);
+      expect(scan.result!.givenNames, 'ANNA MARIA');
+      expect(scan.mrzLines, [_line1, _line2]);
+      // It was shown two line images, upper first, each a line's worth.
+      expect(reader.seen, hasLength(1));
+      expect(reader.seen.single, hasLength(2));
+      for (final line in reader.seen.single) {
+        expect(line.width, greaterThan(1200));
+        expect(line.height, inInclusiveRange(60, 160));
+      }
+      expect(reader.disposed, isTrue);
+
+      final d = scan.diagnostics!;
+      expect(d.engine, MrzEngine.tesseract);
+      expect(d.mlKitResult!.givenNames, 'ANNA MARIAK');
+      expect(d.mlKitLines, [misread, _line2]);
+      expect(d.tesseractLines, [_line1, _line2]);
+      expect(d.tesseractResult!.givenNames, 'ANNA MARIA');
+
+      // The page is still cut out, from the same decode.
+      expect(scan.imagePath, isNot(path));
+      final page = imglib.decodeJpg(await File(scan.imagePath!).readAsBytes())!;
+      expect(page.width / page.height, closeTo(passportAspectRatio, 0.02));
+    });
+
+    test(
+      "falls back to ML Kit's reading when the second is rejected",
+      () async {
+        final path = await writePhoto([_line1, _line2]);
+        final reader = _FakeLineReader(['P<UTOERIKSS', 'garbage']);
+        final scanner = PassportImageScanner(lineReader: reader);
+
+        final scan = await scanner.scanFile(path, tryRotations: false);
+        await scanner.dispose();
+
+        expect(scan.isSuccess, isTrue);
+        expect(scan.result!.givenNames, 'ANNA MARIA');
+        expect(scan.mrzLines, [_line1, _line2]);
+        expect(scan.diagnostics!.engine, MrzEngine.mlKit);
+        expect(scan.diagnostics!.tesseractLines, ['P<UTOERIKSS', 'garbage']);
+        expect(scan.diagnostics!.tesseractResult, isNull);
+        expect(scan.imagePath, isNot(path));
+      },
+    );
+
+    test('fails when neither reading validates', () async {
+      final broken = _line2.replaceFirst('7408122', '7408123');
+      final path = await writePhoto([_line1, broken]);
+      final scanner = PassportImageScanner(
+        lineReader: _FakeLineReader([_line1, broken]),
+      );
+
+      final scan = await scanner.scanFile(path, tryRotations: false);
+      await scanner.dispose();
+
+      expect(scan.failure, PassportScanFailure.invalidMrz);
+      expect(scan.mrzLines, [_line1, broken]);
+      expect(scan.diagnostics!.engine, isNull);
+    });
+
+    test('is not consulted when switched off', () async {
+      final path = await writePhoto([_line1, _line2]);
+      final reader = _FakeLineReader([_line1, _line2]);
+      final scanner = PassportImageScanner(
+        useTesseract: false,
+        lineReader: reader,
+      );
+
+      final scan = await scanner.scanFile(path, tryRotations: false);
+      await scanner.dispose();
+
+      expect(scan.isSuccess, isTrue);
+      expect(reader.seen, isEmpty);
+      expect(scan.diagnostics!.engine, MrzEngine.mlKit);
+      expect(scan.diagnostics!.tesseractLines, isNull);
+      expect(scan.imagePath, isNot(path), reason: 'the page is still cropped');
+    });
+
+    test('is done without when it cannot be started', () async {
+      final path = await writePhoto([misread, _line2]);
+      final reader = _FakeLineReader(null, ready: false);
+      final scanner = PassportImageScanner(lineReader: reader);
+
+      final scan = await scanner.scanFile(path, tryRotations: false);
+      await scanner.dispose();
+
+      expect(scan.isSuccess, isTrue);
+      expect(scan.result!.givenNames, 'ANNA MARIAK');
+      expect(reader.seen, isEmpty);
+      expect(scan.diagnostics!.engine, MrzEngine.mlKit);
+    });
+
+    test('is done without when a read fails', () async {
+      final path = await writePhoto([_line1, _line2]);
+      final scanner = PassportImageScanner(lineReader: _FakeLineReader(null));
+
+      final scan = await scanner.scanFile(path, tryRotations: false);
+      await scanner.dispose();
+
+      expect(scan.isSuccess, isTrue);
+      expect(scan.diagnostics!.engine, MrzEngine.mlKit);
+    });
+
+    test('is not shown lines when the MRZ cannot be located', () async {
+      responses = [
+        [_line1, _line2],
+      ]; // no corner points
+      final reader = _FakeLineReader([_line1, _line2]);
+      final scanner = PassportImageScanner(lineReader: reader);
+
+      final scan = await scanner.scanFile(
+        await writeImage(),
+        tryRotations: false,
+      );
+      await scanner.dispose();
+
+      expect(scan.isSuccess, isTrue);
+      expect(reader.seen, isEmpty);
+      expect(scan.diagnostics!.engine, MrzEngine.mlKit);
+    });
   });
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:passport_scanner/passport_scanner.dart';
 
+import 'engine_comparison.dart';
 import 'main.dart';
 
 /// What the scanner is currently telling the user, driven by the widget's
@@ -34,6 +35,16 @@ class ScannerPage extends StatefulWidget {
 class _ScannerPageState extends State<ScannerPage> {
   _ScanHint _hint = _ScanHint.searching;
 
+  /// What each recognizer read on the latest frame with an MRZ in it; the
+  /// one that completes the scan goes out with the result.
+  MrzReadDiagnostics? _lastRead;
+
+  /// How the recognizers did over this scan; one log line per frame.
+  final _tally = ReadTally();
+
+  /// Keeps each frame's MRZ region for replay (debug builds only).
+  final _recorder = FrameRecorder();
+
   void _setHint(_ScanHint hint) {
     if (!mounted || _hint == hint) return;
     setState(() => _hint = hint);
@@ -51,10 +62,22 @@ class _ScannerPageState extends State<ScannerPage> {
             showFlashButton: true,
             onNoMrzFound: () => _setHint(_ScanHint.noMrz),
             onParsingFailed: (_) => _setHint(_ScanHint.unreadable),
+            onReadDiagnostics: (diagnostics) {
+              _lastRead = diagnostics;
+              debugPrint(_tally.add(diagnostics));
+              _recorder.save(diagnostics);
+            },
             onScanned: (result, imagePath) {
-              Navigator.of(
-                context,
-              ).pop(Scan(result, imagePath, ScanSource.camera));
+              debugPrint('[recognizers] ${_tally.summary}');
+              Navigator.of(context).pop(
+                Scan(
+                  result,
+                  imagePath,
+                  ScanSource.camera,
+                  diagnostics: _lastRead,
+                  tally: _tally,
+                ),
+              );
             },
           ),
           SafeArea(

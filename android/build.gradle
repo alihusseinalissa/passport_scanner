@@ -1,0 +1,52 @@
+group = "com.alihusseinalissa.passport_scanner"
+version = "1.0"
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        classpath("com.android.tools.build:gradle:8.13.0")
+    }
+}
+
+// Tesseract4Android is published on JitPack only. The repository is added
+// for every project of the build, because the app module resolves this
+// plugin's dependencies too, and is limited to that one group.
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url = uri("https://jitpack.io")
+            content {
+                includeGroup("cz.adaptech.tesseract4android")
+            }
+        }
+    }
+}
+
+apply plugin: "com.android.library"
+
+android {
+    namespace = "com.alihusseinalissa.passport_scanner"
+
+    compileSdk = 36
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+
+    defaultConfig {
+        minSdk = 21
+    }
+}
+
+dependencies {
+    // The full coordinate selects the standard build; the short one
+    // (cz.adaptech:tesseract4android) pulls in the OpenMP build as well.
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
+}
