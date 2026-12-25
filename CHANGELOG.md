@@ -1,4 +1,4 @@
-## Unreleased
+## 1.2.0
 
 * The MRZ is now read by Tesseract with a model trained on OCR-B, the font the
   MRZ is printed in. ML Kit still finds the two lines; they are then cut out of
@@ -22,6 +22,8 @@
   valid scan. This applies to both recognizers.
 * Android camera frames are analysed at 1280 pixels wide instead of 640, which
   roughly doubles the size of each MRZ character.
+* Fixed Flutter's "competing ParentDataWidget" assertion, which the scan-area
+  outline tripped in debug builds.
 * **Requirements:** the package now contains native code. Flutter 3.41 or
   newer is required. On Android, Tesseract4Android is fetched from JitPack (see
   the README if your Gradle settings forbid project repositories). On iOS,
